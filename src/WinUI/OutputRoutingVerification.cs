@@ -28,10 +28,14 @@ public sealed partial class MainWindow
             await Tick(1);
             Check(OutputRoutingWarning.IsOpen && OutputRoutingWarning.Title.Contains("ヘッドホン (Bluetoothのサンプル)") && OutputRoutingWarning.Message.Contains("スピーカー (サンプル)") && OutputRoutingWarning.Message.Contains("ライブキャプション"),
                 "sound on headphones while the default speakers are silent warns: " + OutputRoutingWarning.Title + " / " + OutputRoutingWarning.Message);
+            Check((UseOutputButton.Content as string)?.Contains("ヘッドホン (Bluetoothのサンプル)") == true, "the button names the device");
             await Task.Delay(300); await CaptureComposedAsync(Path.Combine(root, "artifacts", "output-routing-warning.png"));
+            string? switched = null; setDefaultOutputForVerification = id => switched = id;
+            UseOutputClick(UseOutputButton, new()); await Task.Delay(100);
+            Check(switched == "hp" && !OutputRoutingWarning.IsOpen && StatusText.Text.Contains("既定の出力にしました"), "the button makes the headphones the default output: " + switched + " / " + StatusText.Text);
             levels = [speakers with { IsDefault = false, Peak = 0 }, headphones with { IsDefault = true }];
             await Tick(5);
-            Check(!OutputRoutingWarning.IsOpen, "the warning closes when the headphones become the default output");
+            Check(!OutputRoutingWarning.IsOpen, "no warning once the headphones are the default output");
             levels = [speakers, headphones];
             await Tick(3);
             OutputRoutingWarning.IsOpen = false; dismissedRoutingDevice = "hp"; // as when closed with ×
@@ -41,13 +45,21 @@ public sealed partial class MainWindow
             Check(!OutputRoutingWarning.IsOpen, "no warning while not transcribing");
             Check(OutputRouting.Misrouted([speakers with { Peak = .1f }, headphones]) is null && OutputRouting.Misrouted([speakers, headphones with { Peak = .01f }]) is null
                 && OutputRouting.Misrouted([speakers, headphones])?.Id == "hp", "only a silent default with sound elsewhere counts");
+            // The real Windows call, setting the current default again so nothing changes on this PC.
+            using (var enumerator = new NAudio.CoreAudioApi.MMDeviceEnumerator())
+            {
+                string console = enumerator.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Render, NAudio.CoreAudioApi.Role.Console).ID;
+                string? current = DefaultOutput.CurrentId();
+                if (current is not null && current == console) { DefaultOutput.Set(current); Check(DefaultOutput.CurrentId() == current, "Windows accepts the default-output call (re-set to the current device)"); }
+                else log.Add("skip real call: console and multimedia defaults differ");
+            }
             var real = OutputRouting.Read();
             log.Add("this PC: " + string.Join(" | ", real.Select(o => $"{o.Name}{(o.IsDefault ? " (既定)" : "")} {o.Peak:F3}")));
         }
         catch (Exception ex) { failures.Add("exception: " + ex); }
         finally
         {
-            outputLevelsForVerification = null; captionStop?.Dispose(); captionStop = null; OutputRoutingWarning.IsOpen = false;
+            outputLevelsForVerification = null; setDefaultOutputForVerification = null; captionStop?.Dispose(); captionStop = null; OutputRoutingWarning.IsOpen = false;
             settings.AudioInputKind = kind; settings.AudioDeviceId = device; settings.SpeechEngine = engine;
             Directory.CreateDirectory(Path.Combine(root, "artifacts"));
             File.WriteAllText(Path.Combine(root, "artifacts", "output-routing-verification.txt"), (failures.Count == 0 ? "PASS" : "FAIL: " + string.Join("; ", failures)) + Environment.NewLine + string.Join(Environment.NewLine, log));

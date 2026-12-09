@@ -51,7 +51,8 @@ public sealed partial class MainWindow
         string listener = UseWindowsCaptionEngine ? "Windowsライブキャプション" : "Locaptio（PC内音声）";
         OutputRoutingWarning.Title = "音が「" + playing.Name + "」から出ているため、文字起こしされません";
         OutputRoutingWarning.Message = $"{listener}はWindowsの既定の出力「{standard}」の音だけを聞いています。"
-            + $"Windowsの既定の出力を「{playing.Name}」に変えるか、再生しているアプリ（Zoomなど）の出力先を「システムと同じ」にしてください。";
+            + $"下のボタンで「{playing.Name}」を既定の出力にすると、そのまま文字起こしされます（Windowsのサウンド設定が変わります）。";
+        UseOutputButton.Content = "「" + playing.Name + "」を既定の出力にする";
         OutputRoutingWarning.Tag = playing.Id;
         OutputRoutingWarning.IsOpen = true;
     }
@@ -59,6 +60,25 @@ public sealed partial class MainWindow
     private void OutputRoutingClosed(Microsoft.UI.Xaml.Controls.InfoBar sender, Microsoft.UI.Xaml.Controls.InfoBarClosedEventArgs args)
     {
         if (args.Reason == Microsoft.UI.Xaml.Controls.InfoBarCloseReason.CloseButton) dismissedRoutingDevice = sender.Tag as string ?? "";
+    }
+
+    /// <summary>Self-check: records the device instead of changing Windows' default output.</summary>
+    private Action<string>? setDefaultOutputForVerification;
+
+    private void UseOutputClick(object sender, RoutedEventArgs e)
+    {
+        if (OutputRoutingWarning.Tag is not string id || id.Length == 0) return;
+        string name = UseOutputButton.Content as string ?? "";
+        try
+        {
+            if (setDefaultOutputForVerification is { } fake) fake(id); else DefaultOutput.Set(id);
+            OutputRoutingWarning.IsOpen = false; misroutedSeconds = 0;
+            Status(name.Replace("を既定の出力にする", "") + "を既定の出力にしました。この機器の音を文字起こしします。");
+        }
+        catch (Exception ex)
+        {
+            OutputRoutingWarning.Message = "既定の出力を変更できませんでした（" + ex.Message + "）。「サウンドの設定を開く」から出力を選んでください。";
+        }
     }
 
     private async void OpenSoundSettingsClick(object sender, RoutedEventArgs e) =>

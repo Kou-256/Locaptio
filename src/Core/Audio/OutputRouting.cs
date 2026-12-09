@@ -37,3 +37,49 @@ public static class OutputRouting
         return result;
     }
 }
+
+/// <summary>
+/// Makes a playback device Windows' default output (as "Set as default device" in Sound settings does), only when the
+/// user asks for it. Uses the undocumented IPolicyConfig interface that Windows' own sound settings use.
+/// </summary>
+public static class DefaultOutput
+{
+    public static string? CurrentId()
+    {
+        try { using var devices = new MMDeviceEnumerator(); using var output = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia); return output.ID; }
+        catch (Exception) { return null; }
+    }
+
+    /// <summary>Sets the default for apps and system sounds (Console and Multimedia); communications is left alone.</summary>
+    public static void Set(string deviceId)
+    {
+        var config = (IPolicyConfig)new PolicyConfigClient();
+        try
+        {
+            foreach (var role in new[] { Role.Console, Role.Multimedia })
+                System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(config.SetDefaultEndpoint(deviceId, role));
+        }
+        finally { System.Runtime.InteropServices.Marshal.ReleaseComObject(config); }
+    }
+
+    [System.Runtime.InteropServices.ComImport, System.Runtime.InteropServices.Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9")]
+    private class PolicyConfigClient { }
+
+    [System.Runtime.InteropServices.ComImport, System.Runtime.InteropServices.Guid("f8679f50-850a-41cf-9c72-430f290290c8"),
+     System.Runtime.InteropServices.InterfaceType(System.Runtime.InteropServices.ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPolicyConfig
+    {
+        // Only SetDefaultEndpoint is called; the slots before it keep the vtable order.
+        [System.Runtime.InteropServices.PreserveSig] int GetMixFormat(nint a, nint b);
+        [System.Runtime.InteropServices.PreserveSig] int GetDeviceFormat(nint a, int b, nint c);
+        [System.Runtime.InteropServices.PreserveSig] int ResetDeviceFormat(nint a);
+        [System.Runtime.InteropServices.PreserveSig] int SetDeviceFormat(nint a, nint b, nint c);
+        [System.Runtime.InteropServices.PreserveSig] int GetProcessingPeriod(nint a, int b, nint c, nint d);
+        [System.Runtime.InteropServices.PreserveSig] int SetProcessingPeriod(nint a, nint b);
+        [System.Runtime.InteropServices.PreserveSig] int GetShareMode(nint a, nint b);
+        [System.Runtime.InteropServices.PreserveSig] int SetShareMode(nint a, nint b);
+        [System.Runtime.InteropServices.PreserveSig] int GetPropertyValue(nint a, nint b, nint c);
+        [System.Runtime.InteropServices.PreserveSig] int SetPropertyValue(nint a, nint b, nint c);
+        [System.Runtime.InteropServices.PreserveSig] int SetDefaultEndpoint([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPWStr)] string deviceId, Role role);
+    }
+}
