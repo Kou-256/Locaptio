@@ -74,6 +74,7 @@ public sealed class DownwardSelector : UserControl
             RequestedTheme = ElementTheme.Dark
         };
         popup.Child = menu;
+        menu.SizeChanged += (_, _) => popup.HorizontalOffset = Math.Max(8, Math.Min(menuAnchorX, menuWindowWidth - menu.ActualWidth - 8));
         button.Click += (_, _) => { if (popup.IsOpen) popup.IsOpen = false; else Open(); };
         button.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Down) { Open(); e.Handled = true; } };
         list.ItemClick += (_, e) => { SelectedItem = e.ClickedItem; popup.IsOpen = false; button.Focus(FocusState.Programmatic); };
@@ -99,6 +100,7 @@ public sealed class DownwardSelector : UserControl
             subscribedWindow = null; parentScroll = null;
         };
     }
+    private double menuAnchorX, menuWindowWidth = double.PositiveInfinity;
     private void UpdateLabel() => label.Text = SelectedItem?.ToString() ?? "選択してください";
     private void WindowChanged(AppWindow sender, AppWindowChangedEventArgs args) => popup.IsOpen = false;
     private void ParentScrolled(object? sender, ScrollViewerViewChangedEventArgs args) => popup.IsOpen = false;
@@ -121,7 +123,11 @@ public sealed class DownwardSelector : UserControl
         popup.XamlRoot = XamlRoot;
         popup.HorizontalOffset = anchor.X;
         popup.VerticalOffset = anchor.Y + 4;
-        menu.Width = Math.Max(ActualWidth, 180);
+        // As wide as the longest item (device names can be long), at least the button, within the window;
+        // moved left when it would run past the window's right edge.
+        double windowWidth = OwnerWindow.Content is FrameworkElement content ? content.ActualWidth : double.PositiveInfinity;
+        menu.MinWidth = Math.Max(ActualWidth, 180); menu.MaxWidth = Math.Max(menu.MinWidth, windowWidth - 16);
+        menuAnchorX = anchor.X; menuWindowWidth = windowWidth;
         list.MaxHeight = Math.Min(340, available - 10);
         list.ItemsSource = items; list.SelectedItem = SelectedItem;
         popup.IsOpen = true;

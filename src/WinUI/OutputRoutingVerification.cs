@@ -33,7 +33,22 @@ public sealed partial class MainWindow
             string? switched = null; setDefaultOutputForVerification = id => switched = id;
             UseOutputClick(UseOutputButton, new()); await Task.Delay(100);
             Check(switched == "hp" && !OutputRoutingWarning.IsOpen && StatusText.Text.Contains("既定の出力にしました"), "the button makes the headphones the default output: " + switched + " / " + StatusText.Text);
+            // The input list shows the connected devices; choosing one makes it the default output.
+            switched = null; OutputRoutingWarning.IsOpen = false;
+            RefreshAudioInputs();
+            var labels = (AudioSelector.ItemsSource as System.Collections.IEnumerable)?.OfType<AudioInputChoice>().Select(c => c.Label).ToList() ?? [];
+            log.Add("list: " + string.Join(" | ", labels));
+            Check(labels.Count > 0 && labels[0] == "PC内音声（既定の出力: スピーカー (サンプル)）" && labels.Contains("出力を切り替え: ヘッドホン (Bluetoothのサンプル)")
+                && (AudioSelector.SelectedItem as AudioInputChoice)?.Label == labels[0], "the input list names the default output and lists the other connected device");
+            AudioSelector.OpenForScreenshot(); await Task.Delay(400);
+            await CaptureComposedAsync(Path.Combine(root, "artifacts", "output-device-list.png"));
+            AudioSelector.CloseForScreenshot(); await Task.Delay(100);
+            AudioSelector.SelectedItem = ((System.Collections.IEnumerable)AudioSelector.ItemsSource!).OfType<AudioInputChoice>().First(c => c.Selection.Kind == Locaptio.Core.WindowsCaptionInputPolicy.SwitchOutput);
             levels = [speakers with { IsDefault = false, Peak = 0 }, headphones with { IsDefault = true }];
+            await Task.Delay(200);
+            Check(switched == "hp" && settings.AudioInputKind == "system" && settings.AudioDeviceId == "" && StatusText.Text.Contains("既定の出力にしました")
+                && (AudioSelector.SelectedItem as AudioInputChoice)?.Label == "PC内音声（既定の出力: ヘッドホン (Bluetoothのサンプル)）",
+                "choosing the headphones in the list makes them the default and the list follows: " + switched + " / " + (AudioSelector.SelectedItem as AudioInputChoice)?.Label);
             await Tick(5);
             Check(!OutputRoutingWarning.IsOpen, "no warning once the headphones are the default output");
             levels = [speakers, headphones];

@@ -81,6 +81,20 @@ public sealed partial class MainWindow
         }
     }
 
+    /// <summary>From the input list: makes the chosen device Windows' default output; the input stays "default output".</summary>
+    private void SwitchDefaultOutput(AudioInputChoice choice)
+    {
+        string name = choice.Label.Replace("出力を切り替え: ", "");
+        try
+        {
+            if (setDefaultOutputForVerification is { } fake) fake(choice.Selection.DeviceId); else DefaultOutput.Set(choice.Selection.DeviceId);
+            OutputRoutingWarning.IsOpen = false; misroutedSeconds = 0;
+            Status("「" + name + "」を既定の出力にしました。この機器の音を文字起こしします。");
+        }
+        catch (Exception ex) { Status("既定の出力を「" + name + "」に変更できませんでした: " + ex.Message); }
+        DispatcherQueue.TryEnqueue(RefreshAudioInputs);
+    }
+
     private async void OpenSoundSettingsClick(object sender, RoutedEventArgs e) =>
         await Windows.System.Launcher.LaunchUriAsync(new Uri("ms-settings:sound"));
 }
