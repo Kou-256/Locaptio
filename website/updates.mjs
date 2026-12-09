@@ -8,6 +8,9 @@ export const updates = {
     latest: '最新',
     all: 'すべての変更履歴を見る（GitHub）',
     items: [
+      ['1.0.64', 'Bluetoothヘッドホンでも文字起こし', [
+        '音声のプルダウンに**接続中の出力機器**（Bluetoothヘッドホンなど）が並びます。選ぶとその機器が既定の出力になり、ヘッドホンで聞きながら文字起こしできます。',
+        '既定ではない出力からだけ音が出ていて文字起こしされないときは、警告とワンクリックの切り替えボタンを表示します。']],
       ['1.0.63', 'カウントダウンが終わった瞬間から録画', [
         'カウントダウンの間に録画の準備を済ませ、**0になった瞬間から録画**が始まります。待っている間は動画に入りません。',
         '録画が始まるまでは「● 録画の準備中…」と表示します（これまでは準備中も「録画中」と表示していました）。',
@@ -80,6 +83,9 @@ export const updates = {
     latest: 'Latest',
     all: 'See the full changelog (GitHub)',
     items: [
+      ['1.0.64', 'Transcribe with Bluetooth headphones', [
+        'The audio menu lists the **connected playback devices** (Bluetooth headphones and so on); choosing one makes it the default output, so you can listen in headphones while transcribing.',
+        'When sound plays only on a non-default device and nothing is transcribed, a warning offers a one-click switch.']],
       ['1.0.63', 'Recording starts when the countdown ends', [
         'The recorder gets ready during the countdown and **records from the moment it reaches zero**; the wait is not in the video.',
         'Until recording really starts, the window says it is preparing (it used to say recording already).',

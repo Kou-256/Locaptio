@@ -109,7 +109,7 @@ public sealed partial class MainWindow : Window
         };
         ModeSelector.OwnerWindow = this; TargetSelector.OwnerWindow = this; AudioSelector.OwnerWindow = this; RefreshModeLabels();
         settingsSaveTimer.Tick += (_, _) => { settingsSaveTimer.Stop(); settings.Save(); }; Closed += (_, _) => { if (settingsSaveTimer.IsEnabled) { settingsSaveTimer.Stop(); settings.Save(); } };
-        root = FindRoot(); ModeSelector.SelectedIndex = ModeIndex(settings.CaptionMode); RefreshAudioInputs(); ApplySettings(); ApplyToolbarLayout(); InitializeToolbarCollapse(); InitializeKeepOnTop(); ShowCrashNoticeIfAny(); initialized = true; timer.Tick += (_, _) => { UpdateDiagnostics(); UpdatePreparationDisplay(); }; timer.Start();
+        root = FindRoot(); ModeSelector.SelectedIndex = ModeIndex(settings.CaptionMode); RefreshAudioInputs(); ApplySettings(); ApplyToolbarLayout(); InitializeToolbarCollapse(); InitializeKeepOnTop(); ShowCrashNoticeIfAny(); initialized = true; timer.Tick += (_, _) => { UpdateDiagnostics(); UpdatePreparationDisplay(); CheckOutputRouting(); }; timer.Start();
         Root.Loaded += async (_, _) =>
         {
             ApplyMainTextOpacity(Root);
@@ -133,6 +133,7 @@ public sealed partial class MainWindow : Window
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-windows-warning")) await VerifyWindowsWarningAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-windows-recovery")) await VerifyWindowsRecoveryAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-recording-ui")) await VerifyRecordingUiAsync(); };
+        Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-output-routing")) await VerifyOutputRoutingAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-recording-playback")) await VerifyRecordingPlaybackAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-session-workflow")) await VerifySessionWorkflowAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-library-view")) await VerifyLibraryViewAsync(); };
@@ -852,7 +853,7 @@ public sealed partial class MainWindow : Window
                 var normalized = WindowsCaptionInputPolicy.Normalize(SelectedAudio());
                 settings.AudioInputKind = normalized.Kind; settings.AudioDeviceId = ""; settings.AudioProcessId = 0; settings.AudioProcessStarted = 0;
             }
-            var choices = windows ? WindowsCaptionInputPolicy.Choices() : AudioInputCatalog.List(); var selection = SelectedAudio();
+            var choices = windows ? WindowsCaptionInputPolicy.Choices(outputLevelsForVerification?.Invoke() ?? OutputRouting.Read()) : AudioInputCatalog.List(); var selection = SelectedAudio();
             var selected = choices.FirstOrDefault(c => c.Selection == selection);
             if (selected is null) { selected = new("前回の入力（再選択が必要）", selection); choices.Add(selected); }
             AudioSelector.ItemsSource = choices; AudioSelector.SelectedItem = selected;
@@ -864,6 +865,7 @@ public sealed partial class MainWindow : Window
     private async void AudioChanged(object? sender, EventArgs e)
     {
         if (!initialized || refreshingAudio || inputChanging || closing || AudioSelector.SelectedItem is not AudioInputChoice choice || choice.Selection == SelectedAudio()) return;
+        if (choice.Selection.Kind == WindowsCaptionInputPolicy.SwitchOutput) { SwitchDefaultOutput(choice); return; }
         inputChanging = true; AudioSelector.IsEnabled = false; ModeSelector.IsEnabled = false; StartButton.IsEnabled = false; RecordToggle.IsEnabled = false;
         // A video keeps recording its own audio; only an audio recording is split by an input change.
         bool restart = captionStop is not null, recording = recordingStop is not null && videoChoice is null;
