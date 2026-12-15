@@ -1,0 +1,41 @@
+# Live Assist 実装・検証記録
+
+2026-12-15、Windows x64、Ryzen AI 9 HX 370。ベースは origin/main db2ec32。作業開始時は差分なし。ローカル main は66コミット古かったため更新せず、リモート先端から codex/live-assist を分岐しました。既存版と同じ製品バージョン・インストール先・アプリIDを持つ未署名試験版です。導入済みの環境を保持するには ZIP を別フォルダーに展開してください。
+
+## 実測
+
+|検査|結果|条件|
+|---|---:|---|
+|旧版の入力待機まで|1,051 ms / 116,137,984 bytes|Release、--verify-caption-behavior、WaitForInputIdle 直後の WorkingSet64|
+|変更後の入力待機まで|496 ms / 115,875,840 bytes|同じ手順、Live Assist 停止中|
+|質問候補の表示まで|182 ms|合成した日本語 CaptionUpdate の確定から WinUI カード生成のポーリング検出まで|
+|ローカル回答表示まで|6,749 ms|上記の後、面接練習、モデル準備と検索を含む。前のビルドでは11,038 ms|
+|ローカル要約の生成|381 ms|Qwen3-4B-Q4_K_M、llama.cpp GPU。Python に直接投入し準備時間を除外|
+|Go ルール判定|12.764 µs/op|日本語の質問2件、52,215回|
+|Go 資料検索|9.102 ms/op|同じサンプルを10回連結した資料100件、78回、約2.29 MB/op|
+
+入力待機と最新ビルドの表示は各1回で、キャッシュや実行順の影響があります。高速化や無劣化の証明には使えません。音声終了からの遅延や実画面の描画完了は計測していません。ローカル回答は目標5秒を超えました。日本語の質問を2つに分割でき、登録した「研究/概要」の試行回数30%削減を回答と要約に保持しました。品質の統計評価は未実施です。
+
+## 試験結果
+
+- dotnet build src/WinUI -c Release -p:Platform=x64 -p:LiveAssist=true 成功、警告0、エラー0。既存 WinUI の --verify-caption-behavior と --verify-settings-preparation が合格。--verify-live-assist --verify-assist-local で暫定字幕抑制、確定字幕、Go IPC、ルール表示、資料参照、ローカル推論を確認しました。
+- src/Tests の標準実行、--storage、--features、--transcript-tools、--windows-language、--text-tools、--timing、--realtime-isolation で終了コード0。既存の全オプションを網羅していません。
+- go vet と go test の9テストが合格。質問、重複・訂正・件数上限、モード別指示、トリガー、日本語検索、SSE・通常JSON、キャンセル、月次利用量、文脈圧縮、429・401 を検査しました。
+- python live-assist/verify_worker.py <ワーカーのパス> で梱包先の exe に入力しました。ループバックのモックに1回だけ送信。入力100、うちキャッシュ20、出力10の模擬値に対して設定単価から0.00011を算出し、再起動後の上限停止とプレビューを確認。実際の料金ではありません。
+- ポータブル ZIP の本体・Go・Python・PdfPig・利用案内を確認。Inno Setup コンパイル成功。インストール・更新・アンインストールは未実施です。
+
+## 残る検証
+
+実 API のキー認証・課金・速度、モデル一覧、暗号化キーの保存復元、実際の Windows Live Captions からの連続利用、各ファイル形式の抽出精度、ワーカー強制終了後の再起動、話者別の長時間試験、全モードの精度、同じ日本語音声を流したときの CPU、GPU、VRAM、RAM と認識遅延の比較は未検証です。機能上の制限と今後の改善は [利用方法と設計](live-assist.md) に記載しています。
+
+## 変更ファイル
+
+- live-assist/ の go.mod、main.go、provider.go、usage.go、assist_test.go、verify_worker.py
+- src/WinUI/ の AssistWorker.cs、AssistLibrary.cs、LiveAssist.cs、MainWindow.xaml、MainWindow.xaml.cs、SettingsNavigation.cs、SettingsPreparationVerification.cs、Locaptio.WinUI.csproj
+- src/Core/AI/LocalLlmBackend.cs、inference/llm_worker.py、scripts/build-portable.ps1
+- README.md、CHANGELOG.md、THIRD_PARTY_NOTICES.md、docs/live-assist.md、docs/live-assist-validation.md、docs/Apache-2.0.txt、docs/GO-LICENSE.txt
+
+## 成果物 SHA-256
+
+- ZIP 8bc387891d3d56c84a7af688380f879fb030750ac9175f5479b4529a7a037a90
+- Setup d669dcd4235b7c2c546e559f6d6a4b1d3e452ee583ceece644b8edb68fbcabe0
