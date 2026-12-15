@@ -39,6 +39,7 @@
     <MenuFlyoutItem x:Name="VersionsMenuItem" Text="文字起こしの版を比較・切り替え…" Click="VersionsClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE81C;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
     <MenuFlyoutSeparator/>
     <MenuFlyoutItem x:Name="BurnSubtitlesMenuItem" Text="字幕付き動画を書き出す…" Click="BurnSubtitlesClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE714;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
+    <MenuFlyoutItem Text="Live Assist…" Click="AssistClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F2;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
     <ToggleMenuFlyoutItem x:Name="LiveSummaryMenuItem" Text="ライブ要約（録音・文字起こし中に自動で要約）" Click="LiveSummaryClick"><ToggleMenuFlyoutItem.Icon><ImageIcon Source="ms-appx:///Assets/Icons/live-summary.svg"/></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
     <MenuFlyoutItem x:Name="SummaryMenuItem" Text="AIで要約（要点・決定事項・TODO）" Click="SummaryClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8FD;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
    </MenuBarItem>

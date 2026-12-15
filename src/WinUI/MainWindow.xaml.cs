@@ -88,7 +88,7 @@ public sealed partial class MainWindow : Window
         if (Environment.GetCommandLineArgs().Contains("--verify-correction")) settings.CorrectTranscriptWithAi = true;
         if (Environment.GetCommandLineArgs().Contains("--verify-npu")) { settings.InferenceDevice = "npu"; settings.CpuOnly = false; }
         if (Environment.GetCommandLineArgs().Contains("--verify-cuda")) { settings.InferenceDevice = "cuda"; settings.CpuOnly = false; settings.CaptionMode = "translate"; settings.UseLocalLlm = false; }
-        InitializeComponent(); CaptionList.ItemsSource = history; InitializeTranscriptSelection(); InitializeInlineEditing(); InitializeLiveSummary(); InitializeRecordingPlayback(); InitializeStatusDetails(); InitializeTranscriptTools(); InitializeCommandStates(); followTimer.Tick += FollowHistory; hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        InitializeComponent(); Closed += (_, _) => assistWindow?.Close(); CaptionList.ItemsSource = history; InitializeTranscriptSelection(); InitializeInlineEditing(); InitializeLiveSummary(); InitializeRecordingPlayback(); InitializeStatusDetails(); InitializeTranscriptTools(); InitializeCommandStates(); followTimer.Tick += FollowHistory; hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Locaptio.ico"));
         ExtendsContentIntoTitleBar = false; SystemBackdrop = new TransparentWindowBackdrop(retainSurface: true);
         var presenter = (OverlappedPresenter)AppWindow.Presenter;
@@ -251,6 +251,7 @@ public sealed partial class MainWindow : Window
     }
     private async Task RunCaptionsAsync(CancellationToken token)
     {
+        resetAssist?.Invoke();
         long sessionIdOffset = historyIds.LastOrDefault();
         try
         {
@@ -440,6 +441,9 @@ public sealed partial class MainWindow : Window
         }
         transcript.Update(update); SaveButton.IsEnabled = transcript.Count > 0 && !saving; sessionDirty = true;
         if (captions.TryGetValue(update.Id, out var old) && update.Revision < old.Revision) return;
+        if (update.Final && assistWorker is { } assist)
+            assist.Post(new(update.Id, update.Revision, update.English, true, update.SpeakerId, update.SpeakerConfidence,
+                update.SourceLanguage, update.AiCorrected, update.SourceCorrected, DateTime.Now.ToString("HH:mm:ss"), false, false));
         UpdateHistory(update);
         if (string.IsNullOrWhiteSpace(update.English)) captions.Remove(update.Id); else captions[update.Id] = update;
         while (captions.Count > settings.CaptionRows) captions.Remove(captions.Keys.First()); sttMs = update.SttMs;
@@ -661,6 +665,7 @@ public sealed partial class MainWindow : Window
     {
         transcriptClock.Reset(captionStop is { IsCancellationRequested: false });
         textSelection = null; releasedSelectionText = ""; draggingText = false; selectionScrollTimer.Stop();
+        resetAssist?.Invoke();
         clearedAt = Stopwatch.GetTimestamp(); captions.Clear(); transcript.Clear(); selectedRowUpdates.Clear(); ClearTranscriptTools();
         followTimer.Stop(); followPasses = 0; history.Clear(); historyIds.Clear(); followLatest = true; ResumeHistoryButton.Visibility = Visibility.Collapsed;
         RenderCaptions(); SaveButton.IsEnabled = false;
@@ -1276,6 +1281,10 @@ public sealed partial class MainWindow : Window
                 finally { checkUpdates.IsEnabled = true; }
             };
             content.Children.Add(checkUpdates); content.Children.Add(settingsUpdateNotice);
+            Section("Live Assist", "発話ごとの質問検知、資料参照、AI回答と利用量を別ウィンドウで管理します。");
+            var assistButton = new Button { Content = "Live Assist を開く" };
+            assistButton.Click += AssistClick;
+            content.Children.Add(assistButton);
             Section("診断", "問題が起きたときの処理時間や実行デバイスを表示します。");
             Toggle("診断情報を表示", settings.Diagnostics, v => settings.Diagnostics = v);
             content.Children.Add(new TextBlock { Text = "設定は自動で記憶します。保存・録音は操作したときだけ行います。", TextWrapping = TextWrapping.Wrap });

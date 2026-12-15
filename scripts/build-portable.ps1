@@ -1,4 +1,4 @@
-﻿param([string]$BuildOutputDirectory = 'artifacts/portable-build', [string]$Destination = 'artifacts/distribution', [switch]$NoBuild,
+﻿param([string]$BuildOutputDirectory = 'artifacts/portable-build', [string]$Destination = 'artifacts/distribution', [switch]$NoBuild, [switch]$LiveAssist,
     # Sign Locaptio's own executables with the self-signed CN=Locaptio certificate (scripts/sign-files.ps1).
     [switch]$Sign)
 $ErrorActionPreference = 'Stop'
@@ -15,7 +15,7 @@ if (-not $version) { throw 'Project version missing' }
 Push-Location $projectRoot
 try {
     if (-not $NoBuild) {
-        dotnet build src/WinUI/Locaptio.WinUI.csproj -c Release -p:Platform=x64 "-p:OutDir=$build/" -p:ContinuousIntegrationBuild=true "-p:PathMap=$projectRoot=/_/Locaptio"
+        dotnet build src/WinUI/Locaptio.WinUI.csproj -c Release -p:Platform=x64 "-p:OutDir=$build/" "-p:LiveAssist=$LiveAssist" -p:ContinuousIntegrationBuild=true "-p:PathMap=$projectRoot=/_/Locaptio"
         if ($LASTEXITCODE) { throw 'Portable build failed' }
     }
     foreach ($required in @('Locaptio.exe','Locaptio.dll','Locaptio.Core.dll','Assets/Locaptio.ico','bridge/Locaptio.Bridge.exe')) {
