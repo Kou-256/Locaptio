@@ -86,6 +86,9 @@ public sealed class LocalLlmBackend : ITranslationRefinementBackend, ISpeechCorr
         return result with { Text = source };
     }
     // A summary reads far more text than one caption, so it gets a longer limit than live requests.
+    // キャンセルで共有ワーカーを停止しないよう、実行開始後は応答を読み切る。
+    public Task<InferenceResult> AssistAsync(string system, string data, int limit) =>
+        RequestAsync(new { mode = "assist", system, text = data, limit }, CancellationToken.None, 240);
     public Task<InferenceResult> SummarizeAsync(string numberedTranscript, CancellationToken token) => RequestAsync(new { mode = "summarize", text = numberedTranscript }, token, 240);
     private async Task<InferenceResult> RequestAsync(object request, CancellationToken token, int seconds = 30)
     {
