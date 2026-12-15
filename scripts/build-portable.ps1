@@ -18,6 +18,7 @@ try {
         dotnet build src/WinUI/Locaptio.WinUI.csproj -c Release -p:Platform=x64 "-p:OutDir=$build/" "-p:LiveAssist=$LiveAssist" -p:ContinuousIntegrationBuild=true "-p:PathMap=$projectRoot=/_/Locaptio"
         if ($LASTEXITCODE) { throw 'Portable build failed' }
     }
+    if ($LiveAssist -and !(Test-Path -LiteralPath (Join-Path $build 'locaptio-assist.exe'))) { throw 'Live Assist worker missing' }
     foreach ($required in @('Locaptio.exe','Locaptio.dll','Locaptio.Core.dll','Assets/Locaptio.ico','bridge/Locaptio.Bridge.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $build $required))) { throw "Missing build output: $required" }
     }
@@ -26,6 +27,7 @@ try {
     $app = Join-Path $stage 'Locaptio'
     $null = New-Item -ItemType Directory -Path $app -Force
     foreach ($file in Get-ChildItem -LiteralPath $build -File -Recurse) {
+        if (!$LiveAssist -and $file.Name -eq 'locaptio-assist.exe') { continue }
         if ($file.Extension -eq '.pdb') { continue }
         $relative = $file.FullName.Substring($build.TrimEnd([char[]]'\/').Length).TrimStart([char[]]'\/')
         $target = Join-Path $app $relative

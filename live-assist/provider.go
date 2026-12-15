@@ -65,6 +65,8 @@ func search(docs []Doc, query string) []Doc {
 }
 
 type Usage struct {
+	Day, Month                      float64
+	Estimated                       bool
 	Requests, Input, Output, Cached int
 	Cost                            float64
 }
@@ -90,7 +92,7 @@ func infer(ctx context.Context, c Config, system, data string, u *Usage, emit fu
 	if err != nil || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || endpoint.Scheme != "https" && !(endpoint.Scheme == "http" && (endpoint.Hostname() == "127.0.0.1" || endpoint.Hostname() == "::1")) {
 		return errors.New("HTTPS またはループバック指定が必要です")
 	}
-	if c.Budget > 0 && u.Cost >= c.Budget {
+	if c.Budget > 0 && max(u.Month, u.Cost) >= c.Budget {
 		return errors.New("予算上限")
 	}
 	body := map[string]any{"model": c.Model, "stream": c.Stream, "max_completion_tokens": c.Tokens, "messages": []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": data}}}
@@ -139,8 +141,8 @@ func infer(ctx context.Context, c Config, system, data string, u *Usage, emit fu
 					Delta, Message struct{ Content string }
 					Finish         string `json:"finish_reason"`
 				}
-				Usage, XGroqUsage *tokens
-				Groq              struct{ Usage *tokens } `json:"x_groq"`
+				Usage *tokens
+				Groq  struct{ Usage *tokens } `json:"x_groq"`
 			}
 			if json.Unmarshal(line, &v) != nil {
 				return errors.New("不正なAPI応答")
@@ -193,6 +195,7 @@ func infer(ctx context.Context, c Config, system, data string, u *Usage, emit fu
 			return errors.New("応答なし")
 		}
 		if t.Input == 0 {
+			u.Estimated = true
 			t.Input = len([]rune(system + data))
 			t.Output = len([]rune(output.String()))
 		}

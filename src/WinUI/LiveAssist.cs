@@ -10,6 +10,7 @@ namespace Locaptio.WinUI;
 
 public sealed partial class MainWindow
 {
+    private bool assistTesting;
     private Window? assistWindow;
     private AssistWorker? assistWorker;
     private Action? resetAssist;
@@ -20,8 +21,10 @@ public sealed partial class MainWindow
         if (assistWindow != null) { assistWindow.Activate(); return; }
         if (!File.Exists(AssistWorker.Binary)) { Status("Live Assist 同梱ビルドが必要です"); return; }
         var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Locaptio", "assist.json");
+        bool verify = Environment.GetCommandLineArgs().Contains("--verify-live-assist");
+        if (verify) file = Path.Combine(root, "artifacts", "assist-test.json");
         AssistLibrary lib;
-        try { lib = File.Exists(file) ? JsonSerializer.Deserialize<AssistLibrary>(File.ReadAllText(file))! : new(); }
+        try { lib = !verify && File.Exists(file) ? JsonSerializer.Deserialize<AssistLibrary>(File.ReadAllText(file))! : new(); }
         catch { Status("assist.json を読み込めません"); return; }
         if (lib?.Docs == null || lib.Presets == null) { Status("Live Assist 設定エラー"); return; }
         var win = assistWindow = new Window { Title = "Locaptio — Live Assist" };
@@ -54,7 +57,7 @@ public sealed partial class MainWindow
         }
         TextBox Box(StackPanel panel, string title, string value = "", int height = 0)
         {
-            var box = new TextBox { Header = title, Text = value, AcceptsReturn = height > 0,
+            var box = new TextBox { Header = title, AcceptsReturn = height > 0, Text = value,
                 TextWrapping = TextWrapping.Wrap, MaxHeight = height > 0 ? height : 80 };
             panel.Children.Add(box); return box;
         }
@@ -65,7 +68,7 @@ public sealed partial class MainWindow
         }
         void Stop()
         {
-            assistWorker?.Dispose(); assistWorker = null; resetAssist = null; state.Text = "停止中";
+            assistWorker?.Dispose(); assistWorker = null; assistTesting = false; resetAssist = null; state.Text = "停止中";
         }
         win.Closed += (_, _) => { Stop(); assistWindow = null; };
         var actions = Row(top);
@@ -76,6 +79,19 @@ public sealed partial class MainWindow
         var manual = Box(body, "手動入力（空欄で直近の確定発話を使用）");
         body.Children.Add(results);
         var provider = Choice(settingsPanel, "質問候補のみ • オフライン", "既存ローカル LLM", "Groq", "OpenAI", "OpenAI 互換");
+        Add(settingsPanel, "既存ローカル LLM を事前に読み込む", async () =>
+        {
+            if (provider.SelectedIndex != 1 || !File.Exists(LlmModelFile) || !await assistLocal.WaitAsync(0))
+            { state.Text = "既存ローカル LLM を選択し、モデル準備と処理状態を確認してください"; return; }
+            try
+            {
+                state.Text = "ローカル LLM を準備中";
+                await SummaryLlmAsync(CancellationToken.None);
+                state.Text = "ローカル LLM 準備完了";
+            }
+            catch { state.Text = "ローカル LLM の準備に失敗しました"; }
+            finally { assistLocal.Release(); }
+        });
         var presetRow = Row(settingsPanel);
         var presets = Choice(presetRow, lib.Presets.Keys.ToArray());
         var checks = new List<CheckBox>();
@@ -115,8 +131,64 @@ public sealed partial class MainWindow
         var custom = Box(settingsPanel, "追加のシステム指示・カスタムモード（ローカル保存）", lib.Custom, 140);
         var url = Box(settingsPanel, "API Base URL");
         var model = Box(settingsPanel, "モデル ID");
-        var key = new PasswordBox { Header = "API キー（メモリのみ）" };
+        var key = new PasswordBox { Header = "API キー（保存を押した場合のみ Windows で暗号化）" };
         settingsPanel.Children.Add(key);
+        var credentials = Row(settingsPanel);
+        // Base URL ごとに分離し、キーを別の接続先へ自動的に引き継がない。
+        async Task CredentialAsync(string operation)
+        {
+            try
+            {
+                string target = url.Text.Trim();
+                if (provider.SelectedIndex < 2 || !Uri.TryCreate(target, UriKind.Absolute, out var uri) ||
+                    uri.Scheme != "https" || uri.UserInfo.Length != 0 || uri.Query.Length != 0) throw new FormatException();
+                string name = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(target)));
+                string path = Path.Combine(Path.GetDirectoryName(file)!, "assist-" + name + ".dpapi");
+                if (operation == "削除") { File.Delete(path); key.Password = ""; }
+                else if (operation == "保存")
+                {
+                    if (key.Password.Length == 0) throw new FormatException();
+                    var protector = new Windows.Security.Cryptography.DataProtection.DataProtectionProvider("LOCAL=user");
+                    var bytes = Windows.Security.Cryptography.CryptographicBuffer.ConvertStringToBinary(key.Password,
+                        Windows.Security.Cryptography.BinaryStringEncoding.Utf8);
+                    var encrypted = await protector.ProtectAsync(bytes);
+                    Windows.Security.Cryptography.CryptographicBuffer.CopyToByteArray(encrypted, out var blob);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    await File.WriteAllBytesAsync(path, blob);
+                }
+                else
+                {
+                    var blob = await File.ReadAllBytesAsync(path);
+                    var protector = new Windows.Security.Cryptography.DataProtection.DataProtectionProvider();
+                    var bytes = await protector.UnprotectAsync(Windows.Security.Cryptography.CryptographicBuffer.CreateFromByteArray(blob));
+                    if (target == url.Text.Trim()) key.Password = Windows.Security.Cryptography.CryptographicBuffer.ConvertBinaryToString(
+                        Windows.Security.Cryptography.BinaryStringEncoding.Utf8, bytes);
+                }
+                state.Text = $"キーの{operation}完了";
+            }
+            catch { state.Text = "キーを操作できません。HTTPS URL と保存状況をご確認ください"; }
+        }
+        foreach (string op in new[] { "保存", "読込", "削除" }) Add(credentials, "キー" + op, () => _ = CredentialAsync(op));
+        var available = Choice(settingsPanel);
+        available.Visibility = Visibility.Collapsed;
+        available.SelectionChanged += (_, _) => { if (available.SelectedItem is string id) model.Text = id; };
+        Add(credentials, "モデル一覧", async () =>
+        {
+            try
+            {
+                string target = url.Text.Trim();
+                if (provider.SelectedIndex < 2 || !Uri.TryCreate(target.TrimEnd('/') + "/models", UriKind.Absolute, out var uri) ||
+                    uri.Scheme != "https" || uri.UserInfo.Length != 0 || uri.Query.Length != 0) throw new FormatException();
+                using var client = new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler { AllowAutoRedirect = false })
+                    { Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 4_000_000 };
+                if (key.Password.Length > 0) client.DefaultRequestHeaders.Authorization = new("Bearer", key.Password);
+                var data = JsonNode.Parse(await client.GetStringAsync(uri))!["data"]!.AsArray();
+                if (url.Text.Trim() != target) return;
+                available.ItemsSource = data.Select(item => item!["id"]!.GetValue<string>()).Order().ToArray();
+                available.Visibility = Visibility.Visible;
+            }
+            catch { state.Text = "モデル一覧を取得できません。手入力できます"; }
+        });
         var consent = new CheckBox { Content = "発話・履歴・関連資料の API 送信が許可されています" };
         settingsPanel.Children.Add(consent);
         provider.SelectionChanged += (_, _) =>
@@ -124,9 +196,12 @@ public sealed partial class MainWindow
             Stop(); key.Password = ""; consent.IsChecked = false; model.Text = "";
             url.Text = provider.SelectedIndex switch { 2 => "https://api.groq.com/openai/v1", 3 => "https://api.openai.com/v1", _ => "" };
         };
-        url.TextChanged += (_, _) => { Stop(); key.Password = ""; consent.IsChecked = false; };
+        url.TextChanged += (_, _) => { Stop(); available.Visibility = Visibility.Collapsed; key.Password = ""; consent.IsChecked = false; };
         consent.Unchecked += (_, _) => Stop();
-        var options = Box(settingsPanel, "詳細設定 • 単価は100万トークン当たり、予算は起動単位（0で無効）", lib.Options, 260);
+        var preview = new CheckBox { Content = "送信内容のプレビューのみ（通信・推論なし）" };
+        settingsPanel.Children.Add(preview);
+        preview.Click += (_, _) => Stop();
+        var options = Box(settingsPanel, "詳細設定 • 単価は100万トークン当たり、Budget は月間上限（0で無効）", lib.Options, 260);
         var filter = Box(settingsPanel, "参考資料を検索 • 有効な資料はプロファイルをまたいで検索対象になります");
         var docs = Choice(settingsPanel);
         docs.MaxWidth = 500;
@@ -167,30 +242,72 @@ public sealed partial class MainWindow
         });
         Add(docRow, "選択を削除", () => { Stop(); if (Selected() is { } d) { lib.Docs.Remove(d); Save(); ListDocs(); content.Text = docName.Text = ""; } });
 
+        async Task ExportAsync(string extension, string text)
+        {
+            try
+            {
+                var picker = new FileSavePicker(win.AppWindow.Id) { SuggestedFileName = "LiveAssist" + extension };
+                picker.FileTypeChoices.Add("Live Assist", new List<string> { extension });
+                if (await picker.PickSaveFileAsync() is { } target) await File.WriteAllTextAsync(target.Path, text);
+            }
+            catch { state.Text = "エクスポートに失敗しました"; }
+        }
+        var transfer = Row(settingsPanel);
+        Add(transfer, "プリセットを書き出す", () => _ = ExportAsync(".json", JsonSerializer.Serialize(lib.Presets)));
+        Add(transfer, "プリセットを取り込む", async () =>
+        {
+            try
+            {
+                var picker = new FileOpenPicker(win.AppWindow.Id);
+                picker.FileTypeFilter.Add(".json");
+                if (await picker.PickSingleFileAsync() is not { } source) return;
+                var imported = JsonSerializer.Deserialize<Dictionary<string,string[]>>(await File.ReadAllTextAsync(source.Path))!;
+                foreach (var (name, modes) in imported)
+                    if (modes != null && modes.All(m => checks.Any(x => (string)x.Content == m))) lib.Presets.TryAdd(name, modes);
+                Refresh("カスタム");
+            }
+            catch { state.Text = "プリセットを読み込めません"; }
+        });
         var cards = new Dictionary<long, StackPanel>();
+        var pinned = new HashSet<long>();
         long manualId = 0;
         void Start(bool test = false)
         {
             Stop();
-            bool remote = provider.SelectedIndex >= 2;
+            bool dry = preview.IsChecked == true;
+            bool remote = provider.SelectedIndex >= 2 && !dry;
+            if (dry && test) { state.Text = "接続テストにはプレビューを解除してください"; return; }
             if (remote && (consent.IsChecked != true || string.IsNullOrWhiteSpace(url.Text) || string.IsNullOrWhiteSpace(model.Text)))
             { state.Text = "送信許可・URL・モデル ID を確認してください"; return; }
+            if (!dry && provider.SelectedIndex == 1 && !File.Exists(LlmModelFile))
+            { state.Text = "設定からローカル LLM を準備してください"; return; }
             var config = JsonNode.Parse(options.Text)!.AsObject();
             var defaults = JsonNode.Parse(new AssistLibrary().Options)!.AsObject();
             if (config.Any(k => !defaults.ContainsKey(k.Key))) throw new FormatException();
+            foreach (var (name, value) in defaults)
+                if (!config.ContainsKey(name)) config[name] = value?.DeepClone();
+            foreach (var name in new[] { "InputPrice", "OutputPrice", "CachePrice", "Budget" })
+                if (config[name]!.GetValue<double>() < 0) throw new FormatException();
             int limit = config["Tokens"]!.GetValue<int>();
             if (limit is < 1 or > 8192) throw new FormatException();
-            lib.Options = options.Text; lib.Custom = custom.Text; Save();
-            var modes = Modes();
+            if (config["Trigger"]!.GetValue<string>().Split(',').Any(t => t is not ("final" or "manual" or "question" or "keyword" or "interval" or "chars")))
+                throw new FormatException();
+            if (!File.Exists(file) || lib.Options != options.Text || lib.Custom != custom.Text)
+            { lib.Options = options.Text; lib.Custom = custom.Text; Save(); }
+            var modes = provider.SelectedIndex == 0 ? new[] { "質問" } : Modes();
             config["Version"] = 1; config["Modes"] = JsonSerializer.SerializeToNode(modes);
-            config["Custom"] = $"回答は{duration.SelectedItem}の{format.SelectedItem}。用語は{level.SelectedItem}。即時要約は{lines.SelectedItem}以内。\n" + custom.Text;
-            config["Model"] = remote ? model.Text.Trim() : provider.SelectedIndex == 1 ? Path.GetFileName(LlmModelFile) : "";
+            config["Custom"] = (modes.Contains("回答") ? $"回答は{duration.SelectedItem}の{format.SelectedItem}。" : "")
+                + (modes.Contains("用語") ? $"用語は{level.SelectedItem}。" : "")
+                + (modes.Contains("即時要約") ? $"即時要約は{lines.SelectedItem}以内。" : "") + "\n" + custom.Text;
+            config["PreviewOnly"] = dry;
+            config["Model"] = dry ? "送信なし" : remote ? model.Text.Trim() : provider.SelectedIndex == 1 ? Path.GetFileName(LlmModelFile) : "";
             config["Base"] = remote ? url.Text.Trim() : "";
             config["Key"] = remote ? key.Password : "";
-            config["Docs"] = JsonSerializer.SerializeToNode(lib.Docs.Where(d => d.Enabled).Select(d => new { Name = d.Profile + "/" + d.Name, d.Text }));
+            config["Docs"] = JsonSerializer.SerializeToNode(lib.Docs.Where(d => d.Enabled &&
+                (modes.Any(m => m is "回答" or "整合性" or "用語") || !string.IsNullOrWhiteSpace(custom.Text))).Select(d => new { Name = d.Profile + "/" + d.Name, d.Text }));
             if (config.ToJsonString().Length > 30_000_000) { state.Text = "参照資料が多すぎます"; return; }
-            cards.Clear(); results.Children.Clear();
-            string label = remote ? model.Text + " • " + url.Text : (string)provider.SelectedItem;
+            pinned.Clear(); cards.Clear(); results.Children.Clear();
+            string label = dry ? "プレビュー" : remote ? model.Text + " • " + url.Text : (string)provider.SelectedItem;
             AssistWorker worker = null!;
             void Show(AssistResult r)
             {
@@ -199,25 +316,37 @@ public sealed partial class MainWindow
                 if (!cards.TryGetValue(e.Id, out var card))
                 {
                     card = new StackPanel { Spacing = 6, Tag = e.Id };
-                    cards[e.Id] = card; results.Children.Insert(0, card);
+                    cards[e.Id] = card; results.Children.Insert(pinned.Count, card);
                     if (results.Children.Count > 80 && results.Children.Last() is StackPanel last)
                     { results.Children.Remove(last); cards.Remove((long)last.Tag); }
+                }
+                if (r.Status == "生成中" && card.Children.Count == 3 && card.Children[1] is TextBlock liveAnswer)
+                {
+                    liveAnswer.Text = r.Text;
+                    return;
                 }
                 card.Children.Clear();
                 string speaker = e.SpeakerId > 0 ? $"話者 {e.SpeakerId} ({e.SpeakerConfidence:P0})" : "話者不明";
                 card.Children.Add(Label($"{e.Time}   {speaker}   {string.Join(" / ", modes)}\n{e.English}"));
                 var answer = Label(r.Text); answer.FontSize = 17; card.Children.Add(answer);
                 var u = r.Usage;
-                state.Text = $"{label} • {r.Status}   {u.Requests}回   入力 {u.Input} / 出力 {u.Output} / キャッシュ {u.Cached}   推定 {u.Cost:F6}";
+                state.Text = $"{label} • {r.Status}   {u.Requests}回   入力 {u.Input} / 出力 {u.Output} / キャッシュ {u.Cached}   推定 {u.Cost:F6} / 日 {u.Day:F6} / 月 {u.Month:F6} {(u.Estimated ? "（トークン概算含む）" : "")}";
                 card.Children.Add(Label($"{r.Model}   {r.Status}   {r.Ms} ms   初回 {r.First} ms"));
                 if (r.Status is "生成中" or "推論中") return;
                 var row = Row(card);
                 Add(row, "コピー", () => { var data = new DataPackage(); data.SetText(r.Text); Clipboard.SetContent(data); });
                 Add(row, "再生成", () => worker.Post(e with { Manual = true }));
-                Add(row, "削除", () => { cards.Remove(e.Id); results.Children.Remove(card); });
+                Add(row, pinned.Contains(e.Id) ? "解除" : "固定", () =>
+                {
+                    if (!pinned.Remove(e.Id) && pinned.Count < 20) pinned.Add(e.Id);
+                    results.Children.Remove(card);
+                    results.Children.Insert(pinned.Contains(e.Id) ? 0 : pinned.Count, card);
+                    Show(r);
+                });
+                Add(row, "削除", () => { pinned.Remove(e.Id); cards.Remove(e.Id); results.Children.Remove(card); });
                 Add(row, "入力・根拠", () => card.Children.Add(Label(r.Preview)));
                 if (test) StopTest();
-                void StopTest() { worker.Dispose(); assistWorker = null; state.Text += " • テスト終了"; }
+                void StopTest() { worker.Dispose(); assistWorker = null; resetAssist = null; assistTesting = false; state.Text += " • テスト終了"; }
             }
             worker = new AssistWorker(config, r => DispatcherQueue.TryEnqueue(async () =>
             {
@@ -232,27 +361,73 @@ public sealed partial class MainWindow
                     if (assistWorker != worker) return;
                     var response = await llm.AssistAsync(r.Text, r.Preview, limit);
                     toolLlmUsed = Stopwatch.GetTimestamp();
+                    worker.Post(r.Event with { Feedback = response.Text, English = "" });
                     Show(r with { Text = response.Text, Ms = timer.ElapsedMilliseconds, Status = "完了" });
                 }
                 catch { Show(r with { Text = "ローカルLLMの準備・入力長を確認してください", Status = "エラー" }); }
                 finally { assistLocal.Release(); }
             }), msg => DispatcherQueue.TryEnqueue(() => { if (assistWorker == worker) state.Text = msg; }));
-            assistWorker = worker; worker.Start();
-            resetAssist = () => { try { Start(); } catch { Stop(); } };
+            assistTesting = test; assistWorker = worker; worker.Start();
+            resetAssist = test ? Stop : () => { try { Start(); } catch { Stop(); } };
             state.Text = label + " • 確定発話を待機中";
             setup.IsExpanded = false;
             if (test) worker.Post(new(--manualId, 1, "test", true, 0, 0, "", false, false, "", true, true));
         }
+        // 設定編集中に古い送信先・資料で推論し続けない。
+        foreach (var field in new[] { options, custom, model }) field.TextChanged += (_, _) => Stop();
+        foreach (var field in new[] { duration, format, level, lines }) field.SelectionChanged += (_, _) => Stop();
+        key.PasswordChanged += (_, _) => Stop();
         Add(actions, "開始・適用", () => Start());
         Add(actions, "停止", Stop);
         Add(actions, "手動実行", () =>
         {
             var text = string.IsNullOrWhiteSpace(manual.Text) ? history.LastOrDefault(h => h.Caption.Final)?.Caption.English : manual.Text;
             if (string.IsNullOrWhiteSpace(text)) { state.Text = "発話または入力が必要です"; return; }
+            if (assistTesting) return;
             if (assistWorker == null) Start();
             assistWorker?.Post(new(--manualId, 1, text, true, 0, 0, "", false, false, DateTime.Now.ToString("HH:mm:ss"), true, false));
         });
         Add(actions, "接続テスト", () => { if (provider.SelectedIndex >= 2) Start(true); else state.Text = "API を選択してください"; });
+        Add(actions, "履歴保存", () => _ = ExportAsync(".txt", string.Join("\n\n", results.Children.OfType<StackPanel>()
+            .Select(c => string.Join("\n", c.Children.OfType<TextBlock>().Take(3).Select(t => t.Text))))));
         win.Activate();
+        if (verify) _ = VerifyAsync();
+        async Task VerifyAsync()
+        {
+            string report;
+            bool pass = false;
+            try
+            {
+                Start();
+                captionStop = new();
+                var sample = new Locaptio.Core.CaptionUpdate(1, 1, "なぜ採用したのでしょうか。利点も教えてください。", null, false, Stopwatch.GetTimestamp(), 0, 0, "ja");
+                UpdateCaption(sample);
+                await Task.Delay(200);
+                bool interim = cards.Count == 0;
+                var timer = Stopwatch.StartNew();
+                UpdateCaption(sample with { Final = true, Revision = 2 });
+                for (int i = 0; i < 200 && cards.Count == 0; i++) await Task.Delay(20);
+                var answer = cards[1].Children.OfType<TextBlock>().ElementAt(1).Text;
+                pass = interim && answer.Contains("なぜ") && answer.Contains("利点");
+                report = $"PASS={pass} interim={interim} elapsed={timer.ElapsedMilliseconds}ms {answer}";
+                if (Environment.GetCommandLineArgs().Contains("--verify-assist-local"))
+                {
+                    provider.SelectedIndex = 1;
+                    presets.SelectedItem = "面接練習";
+                    lib.Docs.Add(new("研究", "概要", "ベイズ最適化を採用し、試行回数を30%削減しました。", true));
+                    Start(); timer.Restart();
+                    UpdateCaption(sample with { Id = 2, English = "ベイズ最適化を採用した効果を教えてください。", Final = true });
+                    for (int i = 0; i < 1200 && !cards.ContainsKey(2); i++) await Task.Delay(100);
+                    var text = cards[2].Children.OfType<TextBlock>().ElementAt(1).Text;
+                    pass &= text.Contains("30");
+                    report += $"\nlocal={pass} elapsed={timer.ElapsedMilliseconds}ms {text}";
+                }
+            }
+            catch (Exception ex) { report = ex.ToString(); }
+            captionStop?.Dispose(); captionStop = null;
+            File.WriteAllText(Path.Combine(root, "artifacts", "assist-verification.txt"), report);
+            Environment.ExitCode = pass ? 0 : 1;
+            await ShutdownAsync();
+        }
     }
 }

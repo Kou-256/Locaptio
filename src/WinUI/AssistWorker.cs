@@ -7,8 +7,8 @@ using Locaptio.Core;
 namespace Locaptio.WinUI;
 
 internal sealed record AssistEvent(long Id, int Revision, string English, bool Final, int SpeakerId,
-    double SpeakerConfidence, string SourceLanguage, bool AiCorrected, bool SourceCorrected, string Time, bool Manual, bool Test);
-internal sealed record AssistUsage(int Requests, int Input, int Output, int Cached, double Cost);
+    double SpeakerConfidence, string SourceLanguage, bool AiCorrected, bool SourceCorrected, string Time, bool Manual, bool Test, string Feedback = "");
+internal sealed record AssistUsage(int Requests, int Input, int Output, int Cached, double Cost, double Day, double Month, bool Estimated);
 internal sealed record AssistResult(AssistEvent Event, string Text, string Model, string Status, string Preview, long Ms, long First, AssistUsage Usage);
 
 internal sealed class AssistWorker(object config, Action<AssistResult> display, Action<string> status) : IDisposable

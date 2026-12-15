@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 )
 
 type Event struct {
+	Feedback                                          string
 	Id                                                int64
 	Revision, SpeakerId                               int
 	SpeakerConfidence                                 float64
@@ -21,6 +23,7 @@ type Event struct {
 }
 type Doc struct{ Name, Text string }
 type Config struct {
+	PreviewOnly                                           bool
 	Version                                               int
 	Modes                                                 []string
 	Docs                                                  []Doc
@@ -110,6 +113,12 @@ func (s *State) accept(e Event, c Config) bool {
 	}
 	n := norm(e.English)
 	if ok && norm(old.English) == n {
+		for i, h := range s.history {
+			if h.Id == e.Id {
+				s.history[i] = e
+				break
+			}
+		}
 		return false
 	}
 	for i, v := range s.history {
@@ -156,6 +165,13 @@ func (s *State) accept(e Event, c Config) bool {
 	}
 	return false
 }
+func (s *State) remember(text string) {
+	s.answer = clip(text, 500)
+	if _, v, ok := strings.Cut(text, "【累積】"); ok {
+		s.summary = clip(v, 500)
+	}
+}
+
 func main() {
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(nil, 32<<20)
@@ -186,6 +202,11 @@ func main() {
 	var s State
 	var u Usage
 	for e := range queue {
+		if e.Feedback != "" {
+			s.remember(e.Feedback)
+			continue
+		}
+		e.English = clip(e.English, 3000)
 		if !s.accept(e, c) {
 			continue
 		}
@@ -208,41 +229,79 @@ func main() {
 			history = history[:len(history)-1]
 		}
 		history = history[max(0, len(history)-max(0, min(20, c.History))):]
-		docs := search(c.Docs, e.English)
+		query := e.English
+		if len(history) > 0 && len([]rune(query)) < 20 {
+			prev := history[len(history)-1]
+			if prev.SpeakerId == e.SpeakerId {
+				query = clip(prev.English, 180) + " " + query
+			}
+		}
+		docs := search(c.Docs, query)
+		history = append([]Event(nil), history...)
+		for i := range history {
+			history[i].English = clip(history[i].English, 300)
+		}
 		system := instructions(c.Modes, c.Custom)
 		data, _ := json.Marshal(map[string]any{"発話": e, "履歴": history, "前回答": s.answer, "前回要約": s.summary, "参考資料": docs})
+		if len(docs) == 0 && !e.Test {
+			for _, m := range c.Modes {
+				if m == "回答" || m == "整合性" {
+					system += "\n照合資料なし。回答・整合性の欄には「根拠不足」とだけ書く。"
+					break
+				}
+			}
+		}
 		if e.Test {
 			system = "Reply OK"
 			data = []byte("test")
 		}
 		r.Preview = system + "\n" + string(data)
+		if c.PreviewOnly {
+			r.Text = r.Preview
+			send("プレビュー")
+			continue
+		}
 		if c.Base == "" {
 			r.Text = system
 			r.Preview = string(data)
 			send("local")
 			continue
 		}
+		now := time.Now()
+		path := filepath.Join(os.Getenv("LOCALAPPDATA"), "Locaptio", "assist-usage-"+now.Format("2006-01")+".json")
+		book, loadErr := readLedger(path, now)
+		if loadErr != nil {
+			send("利用量の読み込みエラー")
+			continue
+		}
+		book.totals(&u, now)
+		before := u
 		send("推論中")
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(max(1, c.Timeout))*time.Second)
 		r.Text = ""
+		lastUpdate := time.Time{}
 		err := infer(ctx, c, system, string(data), &u, func(part string) {
 			if r.Text == "" {
 				r.First = time.Since(start).Milliseconds()
 			}
 			r.Text += part
-			send("生成中")
+			if time.Since(lastUpdate) > 60*time.Millisecond {
+				send("生成中")
+				lastUpdate = time.Now()
+			}
 		})
 		cancel()
+		if u.Requests > before.Requests && book.record(path, now, c, before, &u) != nil {
+			send("利用量の保存エラー・停止")
+			return
+		}
 		r.Usage = u
 		if err != nil {
 			send(fmt.Sprint(err))
 			continue
 		}
 		if !e.Test {
-			s.answer = clip(r.Text, 500)
-			if _, v, ok := strings.Cut(r.Text, "【累積】"); ok {
-				s.summary = clip(v, 500)
-			}
+			s.remember(r.Text)
 		}
 		send("完了")
 	}
