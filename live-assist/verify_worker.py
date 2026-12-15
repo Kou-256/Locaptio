@@ -1,0 +1,53 @@
+"""Exercise the shipped JSONL executable against a loopback-only SSE server."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        assert self.path == "/v1/chat/completions"
+        assert self.headers["Authorization"] == "Bearer mock-key"
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        system, data = [m["content"] for m in body["messages"]]
+        assert "要約" in system and "回答" in system and "研究メモ" in data
+        assert "無関連資料" not in data
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for part in ("試行回数", "30%削減"):
+            self.wfile.write(("data: " + json.dumps({"choices": [{"delta": {"content": part}}]}) + "\n\n").encode())
+        self.wfile.write(b'data: {"usage":{"prompt_tokens":100,"completion_tokens":10,"prompt_tokens_details":{"cached_tokens":20}}}\n\ndata: [DONE]\n\n')
+
+
+def run(exe, folder, config, events):
+    lines = "".join(json.dumps(item) + "\n" for item in [config, *events])
+    output = subprocess.run([exe], input=lines, capture_output=True, encoding="utf8",
+                            env=dict(os.environ, LOCALAPPDATA=folder), timeout=10, check=True)
+    assert "mock-key" not in output.stdout + output.stderr
+    return [json.loads(line) for line in output.stdout.splitlines()]
+
+
+with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Handler) as server:
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    config = dict(Version=1, Base="http://127.0.0.1:%d/v1" % server.server_port,
+                  Model="mock", Key="mock-key", Modes=["回答", "即時要約"], Stream=True,
+                  Docs=[dict(Name="研究メモ", Text="ベイズ最適化で試行回数30%削減"),
+                        dict(Name="無関連資料", Text="別件の契約書")],
+                  Tokens=500, Timeout=4, InputPrice=1, OutputPrice=2, CachePrice=0.5, Budget=0.0001)
+    event = dict(Id=1, Revision=2, Final=True, English="ベイズ最適化の効果を教えてください")
+    results = run(sys.argv[1], tmp, config, [dict(event, Final=False), event, event])
+    assert [r["Status"] for r in results] == ["推論中", "生成中", "完了"]
+    last = results[-1]
+    assert last["Text"] == "試行回数30%削減"
+    assert last["Usage"]["Requests"] == 1 and last["Usage"]["Month"] == 0.00011
+    blocked = run(sys.argv[1], tmp, config, [event])
+    assert blocked[-1]["Status"] == "予算上限"
+    preview = run(sys.argv[1], tmp, dict(config, PreviewOnly=True), [event])
+    assert preview[-1]["Status"] == "プレビュー" and "研究メモ" in preview[-1]["Text"]
+    server.shutdown()
+    print("PASS: JSONL, SSE, dedup, retrieval, cached pricing, monthly cap after restart and preview", last["Usage"])
