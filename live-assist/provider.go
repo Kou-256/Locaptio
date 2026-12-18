@@ -25,41 +25,81 @@ func grams(s string) map[string]int {
 	}
 	return m
 }
-func search(docs []Doc, query string) []Doc {
-	type hit struct {
-		d     Doc
-		score float64
-		tf    map[string]int
-	}
-	var hits []hit
-	q := grams(query)
-	df := map[string]int{}
+
+// 適用時に索引を一度だけ構築し、質問に含まれる語の掲載箇所だけを調べる。
+type posting struct{ id, count int }
+type docIndex struct {
+	parts    []Doc
+	postings map[string][]posting
+}
+
+func buildIndex(docs []Doc) docIndex {
+	idx := docIndex{postings: map[string][]posting{}}
 	for _, d := range docs {
 		r := []rune(d.Text)
 		for i := 0; i < len(r); i += 550 {
 			part := Doc{d.Name, string(r[i:min(i+600, len(r))])}
-			tf := grams(part.Text)
-			matches := map[string]int{}
-			for g, n := range tf {
-				if q[g] > 0 {
-					matches[g] = n
-					df[g]++
-				}
+			id := len(idx.parts)
+			idx.parts = append(idx.parts, part)
+			for g, n := range grams(synonyms.Replace(norm(part.Text))) {
+				idx.postings[g] = append(idx.postings[g], posting{id, n})
 			}
-			hits = append(hits, hit{part, 0, matches})
 		}
 	}
-	for i, h := range hits {
-		for g, n := range h.tf {
-			hits[i].score += math.Log(1+float64(len(hits))/float64(df[g])) * float64(n) / float64(n+1)
+	return idx
+}
+func search(docs []Doc, query string) []Doc { return buildIndex(docs).search(query) }
+func (idx docIndex) search(query string) []Doc {
+	scores := make([]float64, len(idx.parts))
+	for g := range grams(synonyms.Replace(norm(query))) {
+		entries := idx.postings[g]
+		if len(entries) == 0 {
+			continue
+		}
+		weight := math.Log(1 + float64(len(idx.parts))/float64(len(entries)))
+		for _, p := range entries {
+			scores[p.id] += weight * float64(p.count) / float64(p.count+1)
 		}
 	}
-	sort.SliceStable(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
+	var hits []int
+	for i, v := range scores {
+		if v > 0 {
+			hits = append(hits, i)
+		}
+	}
+	sort.SliceStable(hits, func(i, j int) bool { return scores[hits[i]] > scores[hits[j]] })
 	var result []Doc
-	for _, h := range hits[:min(3, len(hits))] {
-		if h.score > 0 {
-			result = append(result, h.d)
+	for _, id := range hits[:min(3, len(hits))] {
+		result = append(result, idx.parts[id])
+	}
+	return result
+}
+
+// 長い断片でも質問に近い部分が最初に読めるようにする。
+func excerpt(text, query string) string {
+	r := []rune(text)
+	if len(r) <= 160 {
+		return text
+	}
+	q := grams(synonyms.Replace(norm(query)))
+	best, score := 0, 0
+	for i := 0; i < len(r); i += 80 {
+		n := 0
+		for g := range grams(synonyms.Replace(norm(string(r[i:min(i+160, len(r))])))) {
+			if q[g] > 0 {
+				n++
+			}
 		}
+		if n > score {
+			best, score = i, n
+		}
+	}
+	result := string(r[best:min(best+160, len(r))])
+	if best > 0 {
+		result = "…" + result
+	}
+	if best+160 < len(r) {
+		result += "…"
 	}
 	return result
 }

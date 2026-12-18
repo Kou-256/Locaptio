@@ -80,7 +80,7 @@ func (set *QuestionSet) resolve(e Event) ([]Pair, []Doc, bool) {
 		if match && len(ranked) > 1 && ranked[0].score < 1 && ranked[0].score-ranked[1].score < .07 {
 			match = false
 		}
-		asked := e.Manual || question.MatchString(strings.TrimSpace(part)) || strings.HasSuffix(strings.TrimSpace(part), "は") || match && ranked[0].score == 1
+		asked := e.Manual || isQuestion(part) || match && ranked[0].score == 1
 		if !asked {
 			continue
 		}

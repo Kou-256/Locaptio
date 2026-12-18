@@ -167,3 +167,17 @@ func TestBackoff(t *testing.T) {
 		t.Fatal(err, u)
 	}
 }
+
+func TestInterviewQuestions(t *testing.T) {
+	for input, want := range map[string]int{
+		"数分間切り替え作業をさせていただきますのであらかじめご了承ください": 0,
+		"ビデオについては常時オフでご参加ください。":             0,
+		"よろしくお願いします。":                       0, "画面が見えますか？": 0, "なぜ採用したのかを説明します。": 0,
+		"自己紹介をお願いします。": 1, "研究内容を教えてください。": 1, "何を学びましたか。": 1,
+		"お待ちください。志望動機は？": 1, "研究で工夫した点をお聞かせください": 1,
+	} {
+		if len(questions(input)) != want {
+			t.Errorf("unexpected detection %s", input)
+		}
+	}
+}
