@@ -25,6 +25,7 @@ public sealed class DownwardSelector : UserControl
     private ScrollViewer? parentScroll;
     private object[] items = [];
     private int selectedIndex = -1;
+    public double ButtonHeight { get => button.Height; set => button.Height = value; }
     public Window? OwnerWindow { get; set; }
     public event EventHandler? SelectionChanged;
     /// <summary>The text shown for the selected item.</summary>

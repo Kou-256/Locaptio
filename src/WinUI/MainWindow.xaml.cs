@@ -167,7 +167,7 @@ public sealed partial class MainWindow : Window
     private async Task ShutdownAsync()
     {
         if (closing) return;
-        closing = true; assistPopup?.Close(); stopAssist?.Invoke(); ClosePlayback(); updateStop.Cancel(); timer.Stop(); toolLlm?.Dispose(); toolLlm = null; followTimer.Stop(); autosaveTimer.Stop(); captionWindow?.Close(); modelHelpWindow?.Close(); settingsWindow?.Close();
+        closing = true; CloseAssistEditors(); assistPopup?.Close(); stopAssist?.Invoke(); ClosePlayback(); updateStop.Cancel(); timer.Stop(); toolLlm?.Dispose(); toolLlm = null; followTimer.Stop(); autosaveTimer.Stop(); captionWindow?.Close(); modelHelpWindow?.Close(); settingsWindow?.Close();
         AppWindow.Hide();
         await Task.Yield(); // Complete the native Closing callback before destroying the window.
         try
