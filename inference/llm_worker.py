@@ -144,9 +144,21 @@ def main():
                 data = request['text'].replace('<|', '＜|')
                 prompt = (f'<|im_start|>system\n{system} /no_think<|im_end|>\n'
                           f'<|im_start|>user\n{data}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n')
+                streaming = request.get('stream', False)
                 output = llm(prompt, max_tokens=max(1, min(1024, int(request['limit']))),
-                             temperature=0.2, stop=['<|im_end|>', '<|im_start|>'])
-                text = output['choices'][0]['text'].strip()
+                             temperature=0.2, stream=streaming, stop=['<|im_end|>', '<|im_start|>'])
+                if streaming:
+                    text = ''
+                    last = 0
+                    for part in output:
+                        text += part['choices'][0]['text']
+                        now = time.perf_counter()
+                        if text.strip() and now - last >= 0.06:
+                            emit({'type': 'partial', 'id': request['id'], 'text': text.strip()})
+                            last = now
+                    text = text.strip()
+                else:
+                    text = output['choices'][0]['text'].strip()
             else:
                 text = summarize(request['text']) if request.get('mode') == 'summarize' else translate(request['text'], request.get('mode') == 'correct', request.get('context'), request.get('language', 'ja'), request.get('glossary', ''))
             emit({'type': 'result', 'id': request['id'], 'text': text, 'ms': (time.perf_counter() - started) * 1000})

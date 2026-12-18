@@ -64,6 +64,14 @@ with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Handler)
     sequence = run(sys.argv[1], tmp, focused, [event, dict(notice, Revision=3)])
     assert [r["Status"] for r in sequence] == ["資料を検索済み", "local", "対象外"]
     assert "30%" in sequence[0]["Evidence"] and "無関連資料" not in sequence[1]["Preview"]
+    context_cfg = dict(focused, Contextual=True, History=3, Docs=[dict(Name="研究概要書", Text="ベイズ最適化で試行回数30%削減")])
+    topic = dict(event, English="あなたの研究内容を")
+    ask = dict(event, Id=2, English="教えてください。")
+    follow = dict(event, Id=3, English="その研究についてもう少し詳しく。")
+    sequence = run(sys.argv[1], tmp, context_cfg, [topic, ask, follow, dict(follow, Inferred=True)])
+    answers = [r for r in sequence if r["Status"] == "local"]
+    assert answers[0]["Event"]["English"] == "あなたの研究内容を教えてください。"
+    assert "その研究" in answers[1]["Preview"] and "ベイズ" in answers[1]["Preview"]
     direct = run(sys.argv[1], tmp, cfg, [event])
     assert direct[-1]["Text"] == qa["Items"][0]["Answer"] and direct[-1]["Usage"]["Requests"] == 0
     qa["Optimize"] = True

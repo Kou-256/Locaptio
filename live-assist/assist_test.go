@@ -181,3 +181,18 @@ func TestInterviewQuestions(t *testing.T) {
 		}
 	}
 }
+
+func TestContextRequest(t *testing.T) {
+	for _, q := range []string{"あなたの研究内容を教えてください。", "あなたの研究内容を 教えて 下さい。"} {
+		if len(questions(q)) != 1 {
+			t.Fatal(q)
+		}
+	}
+	q := completeRequest("教えてください。", []Event{{English: "あなたの研究内容を"}})
+	if q != "あなたの研究内容を教えてください。" {
+		t.Fatal(q)
+	}
+	if !ambiguous("その点をもう少し詳しく。") || ambiguous("あらかじめご了承ください。") {
+		t.Fatal("context gate")
+	}
+}

@@ -41,7 +41,7 @@ func buildIndex(docs []Doc) docIndex {
 			part := Doc{d.Name, string(r[i:min(i+600, len(r))])}
 			id := len(idx.parts)
 			idx.parts = append(idx.parts, part)
-			for g, n := range grams(synonyms.Replace(norm(part.Text))) {
+			for g, n := range grams(synonyms.Replace(norm(part.Name + " " + part.Text))) {
 				idx.postings[g] = append(idx.postings[g], posting{id, n})
 			}
 		}

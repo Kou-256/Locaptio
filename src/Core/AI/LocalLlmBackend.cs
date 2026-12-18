@@ -87,10 +87,10 @@ public sealed class LocalLlmBackend : ITranslationRefinementBackend, ISpeechCorr
     }
     // A summary reads far more text than one caption, so it gets a longer limit than live requests.
     // キャンセルで共有ワーカーを停止しないよう、実行開始後は応答を読み切る。
-    public Task<InferenceResult> AssistAsync(string system, string data, int limit) =>
-        RequestAsync(new { mode = "assist", system, text = data, limit }, CancellationToken.None, 240);
+    public Task<InferenceResult> AssistAsync(string system, string data, int limit, Action<string>? partial = null) =>
+        RequestAsync(new { mode = "assist", system, text = data, limit, stream = partial != null }, CancellationToken.None, 240, partial);
     public Task<InferenceResult> SummarizeAsync(string numberedTranscript, CancellationToken token) => RequestAsync(new { mode = "summarize", text = numberedTranscript }, token, 240);
-    private async Task<InferenceResult> RequestAsync(object request, CancellationToken token, int seconds = 30)
+    private async Task<InferenceResult> RequestAsync(object request, CancellationToken token, int seconds = 30, Action<string>? partial = null)
     {
         await serial.WaitAsync(token);
         try
@@ -101,9 +101,21 @@ public sealed class LocalLlmBackend : ITranslationRefinementBackend, ISpeechCorr
             var payload = JsonSerializer.SerializeToNode(request)!; payload["id"] = ++id;
             await process!.StandardInput.WriteLineAsync(payload.ToJsonString().AsMemory(), timeout.Token);
             await process.StandardInput.FlushAsync(timeout.Token);
-            using var response = await ReadAsync(timeout.Token);
-            if (response.RootElement.GetProperty("type").GetString() != "result") throw new InvalidOperationException(response.RootElement.GetProperty("message").GetString());
-            return new(response.RootElement.GetProperty("text").GetString()!, response.RootElement.GetProperty("ms").GetDouble());
+            while (true)
+            {
+                using var response = await ReadAsync(timeout.Token);
+                var item = response.RootElement;
+                switch (item.GetProperty("type").GetString())
+                {
+                    case "partial":
+                        partial?.Invoke(item.GetProperty("text").GetString()!);
+                        break;
+                    case "result":
+                        return new(item.GetProperty("text").GetString()!, item.GetProperty("ms").GetDouble());
+                    default:
+                        throw new InvalidOperationException(item.GetProperty("message").GetString());
+                }
+            }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new TimeoutException($"ローカルAIの処理が{seconds}秒以内に完了しませんでした。" + (seconds == 30 ? "認識結果・標準訳を保持します。" : "文章は変更していません。")); }
         finally { serial.Release(); }
