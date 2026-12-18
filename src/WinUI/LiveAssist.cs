@@ -399,6 +399,34 @@ public sealed partial class MainWindow
             pinned.Remove(id);
             if (entries.Remove(id)) Persist();
         }
+        void AddPin(Panel row, long id, StackPanel card)
+        {
+            var button = new Button { Content = pinned.Contains(id) ? "解除" : "固定", Padding = new Thickness(9,4,9,4), MinWidth = 0 };
+            row.Children.Add(button);
+            button.Click += (_, _) =>
+            {
+                bool pin = !pinned.Contains(id);
+                if (pin && pinned.Count >= 20) { state.Text = "固定できるのは20件までです"; return; }
+                if (pin) pinned.Add(id); else pinned.Remove(id);
+                button.Content = pin ? "解除" : "固定";
+                int index = pin ? 0 : pinned.Count;
+                if (results.Children.IndexOf(card) != index)
+                {
+                    // フォーカスが次のボタンに移動して末尾へスクロールするのを防ぐ。
+                    scroll.Focus(FocusState.Programmatic);
+                    results.Children.Remove(card);
+                    results.Children.Insert(index, card);
+                }
+                Persist();
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    if (card.Parent != results) return;
+                    scroll.UpdateLayout();
+                    double y = card.TransformToVisual(body).TransformPoint(default).Y;
+                    scroll.ChangeView(null, Math.Max(0, y), null, true);
+                });
+            };
+        }
         void Restore(IEnumerable<AssistHistoryItem> saved)
         {
             // 以前の字幕IDと再起動後のIDを衝突させず、新しいワーカーへの自動再送も避ける。
@@ -428,14 +456,7 @@ public sealed partial class MainWindow
                 {
                     var data = new DataPackage(); data.SetText(item.Answer.Length > 0 ? item.Answer : item.Question); Clipboard.SetContent(data);
                 });
-                Add(row, item.Pinned ? "解除" : "固定", () =>
-                {
-                    if (!pinned.Remove(id) && pinned.Count < 20) pinned.Add(id);
-                    results.Children.Remove(card);
-                    results.Children.Insert(pinned.Contains(id) ? 0 : pinned.Count, card);
-                    Persist();
-                    Restore(CurrentHistory());
-                });
+                AddPin(row, id, card);
                 Add(row, "削除", () => DeleteCard(id));
             }
             if (snapshot.FirstOrDefault() is { } latest)
@@ -735,13 +756,7 @@ public sealed partial class MainWindow
                     if (assistWorker != worker) { state.Text = "前のセッションの回答です"; return; }
                     worker.Post(e with { Manual = true });
                 });
-                Add(row, pinned.Contains(e.Id) ? "解除" : "固定", () =>
-                {
-                    if (!pinned.Remove(e.Id) && pinned.Count < 20) pinned.Add(e.Id);
-                    results.Children.Remove(card);
-                    results.Children.Insert(pinned.Contains(e.Id) ? 0 : pinned.Count, card);
-                    Show(r);
-                });
+                AddPin(row, e.Id, card);
                 Add(row, "削除", () => DeleteCard(e.Id));
                 Add(row, "入力・根拠", () => card.Children.Add(Label(r.Preview)));
                 if (test) StopTest();
