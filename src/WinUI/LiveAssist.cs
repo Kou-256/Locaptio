@@ -11,47 +11,83 @@ namespace Locaptio.WinUI;
 public sealed partial class MainWindow
 {
     private bool assistTesting;
-    private Window? assistWindow;
+    private Action? stopAssist;
+    private Action? resumeAssist;
+    private void AssistToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (AssistToggle.IsChecked == true) AssistClick(sender, e);
+        else CloseAssist();
+    }
+
+    private void CloseAssist()
+    {
+        stopAssist?.Invoke();
+        AssistToggle.IsChecked = false;
+        AssistPane.Visibility = Visibility.Collapsed;
+        ArrangeSupportPanes();
+    }
+
+    private void OpenAssist()
+    {
+        AssistPane.Visibility = Visibility.Visible;
+        AssistToggle.IsChecked = true;
+        ArrangeSupportPanes();
+        resumeAssist?.Invoke();
+    }
     private AssistWorker? assistWorker;
     private Action? resetAssist;
     private readonly SemaphoreSlim assistLocal = new(1);
 
     private void AssistClick(object sender, RoutedEventArgs args)
     {
-        if (assistWindow != null) { assistWindow.Activate(); return; }
+        if (AssistPane.Visibility == Visibility.Visible) return;
+        if (AssistPane.Child != null) { OpenAssist(); return; }
+        AssistToggle.IsChecked = false;
         if (!File.Exists(AssistWorker.Binary)) { Status("Live Assist 同梱ビルドが必要です"); return; }
         var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Locaptio", "assist.json");
         bool verify = Environment.GetCommandLineArgs().Contains("--verify-live-assist");
-        if (verify) file = Path.Combine(root, "artifacts", "assist-test.json");
+        bool isolated = verify || Environment.GetCommandLineArgs().Contains("--with-assist");
+        if (isolated) file = Path.Combine(root, "artifacts", "assist-test.json");
         AssistLibrary lib;
-        try { lib = !verify && File.Exists(file) ? JsonSerializer.Deserialize<AssistLibrary>(File.ReadAllText(file))! : new(); }
+        try { lib = !isolated && File.Exists(file) ? JsonSerializer.Deserialize<AssistLibrary>(File.ReadAllText(file))! : new(); }
         catch { Status("assist.json を読み込めません"); return; }
         if (lib?.Docs == null || lib.Presets == null) { Status("Live Assist 設定エラー"); return; }
-        var win = assistWindow = new Window { Title = "Locaptio — Live Assist" };
-        win.AppWindow.Resize(new Windows.Graphics.SizeInt32(860, 840));
-        var host = new Grid { RequestedTheme = Root.RequestedTheme, Background = CaptionWindow.SurfaceBrush(mainView),
-            Padding = new Thickness(20), RowSpacing = 12 };
+        var host = new Grid { RowSpacing = 8 };
         host.RowDefinitions.Add(new() { Height = GridLength.Auto });
         host.RowDefinitions.Add(new());
         var top = new StackPanel { Spacing = 6 };
         var results = new StackPanel { Spacing = 12 };
         var settingsPanel = new StackPanel { Spacing = 8 };
-        var body = new StackPanel { Spacing = 14 };
+        var body = new StackPanel { Spacing = 12 };
         ScrollViewer Scroll(StackPanel panel) => new() { Content = panel, Padding = new Thickness(0,0,12,0) };
         var scroll = Scroll(body);
         Grid.SetRow(scroll, 1);
         host.Children.Add(top); host.Children.Add(scroll);
-        win.Content = host;
-        TextBlock Label(string s) => new() { Text = s, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
-        StackPanel Row(StackPanel panel)
+        // 低いウィンドウやライブ要約との上下分割時は操作部も一緒にスクロールする。
+        host.SizeChanged += (_, e) =>
         {
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            if (e.NewSize.Height < 210 && top.Parent == host)
+            {
+                host.Children.Remove(top);
+                body.Children.Insert(0, top);
+            }
+            else if (e.NewSize.Height >= 210 && top.Parent == body)
+            {
+                body.Children.Remove(top);
+                host.Children.Add(top);
+            }
+        };
+
+        TextBlock Label(string s) => new() { Text = s, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        ToolbarPanel Row(StackPanel panel)
+        {
+            var row = new ToolbarPanel();
             panel.Children.Add(row); return row;
         }
         var state = Label("停止中 • 開始前に送信先と資料を確認してください");
-        Button Add(StackPanel panel, string title, Action action)
+        Button Add(Panel panel, string title, Action action)
         {
-            var b = new Button { Content = title };
+            var b = new Button { Content = title, Padding = new Thickness(9, 4, 9, 4), MinWidth = 0 };
             b.Click += (_, _) => { try { action(); } catch { state.Text = "操作できません。設定・保存先をご確認ください"; } };
             panel.Children.Add(b); return b;
         }
@@ -61,7 +97,7 @@ public sealed partial class MainWindow
                 TextWrapping = TextWrapping.Wrap, MaxHeight = height > 0 ? height : 80 };
             panel.Children.Add(box); return box;
         }
-        ComboBox Choice(StackPanel panel, params string[] values)
+        ComboBox Choice(Panel panel, params string[] values)
         {
             var box = new ComboBox { ItemsSource = values, SelectedIndex = 0 };
             panel.Children.Add(box); return box;
@@ -70,15 +106,37 @@ public sealed partial class MainWindow
         {
             assistWorker?.Dispose(); assistWorker = null; assistTesting = false; resetAssist = null; state.Text = "停止中";
         }
-        win.Closed += (_, _) => { Stop(); assistWindow = null; };
-        var actions = Row(top);
+        stopAssist = Stop;
+        var titleBar = Row(top);
+        titleBar.Children.Add(new TextBlock { Text = "Live Assist", FontSize = 16,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        var close = new Button { Content = new FontIcon { Glyph = "\uE711", FontSize = 12 }, HorizontalAlignment = HorizontalAlignment.Right,
+            Padding = new Thickness(6), Background = null, BorderThickness = new Thickness(0) };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(close, "Live Assist を終了");
+        close.Click += (_, _) => CloseAssist();
+
+        state.FontSize = 12;
+        state.MaxLines = 2;
+        state.TextTrimming = TextTrimming.CharacterEllipsis;
+        var actions = titleBar;
         top.Children.Add(state);
-        var setup = new Expander { Header = "モード・送信先・参考資料", Content = settingsPanel,
-            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, IsExpanded = true };
-        body.Children.Add(setup);
-        var manual = Box(body, "手動入力（空欄で直近の確定発話を使用）");
+        var quick = Row(body);
+        var setup = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = "詳細", Padding = new Thickness(8,4,8,4) };
+        ToolTipService.SetToolTip(setup, "モード詳細・接続・参考資料");
+        settingsPanel.Visibility = Visibility.Collapsed;
+        body.Children.Add(settingsPanel);
+        void Details(bool visible)
+        {
+            setup.IsChecked = visible;
+            settingsPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            results.Visibility = visible ? Visibility.Collapsed : Visibility.Visible;
+            scroll.ChangeView(null, 0, null, true);
+        }
+        setup.Click += (_, _) => Details(setup.IsChecked == true);
         body.Children.Add(results);
-        var provider = Choice(settingsPanel, "質問候補のみ • オフライン", "既存ローカル LLM", "Groq", "OpenAI", "OpenAI 互換");
+        var provider = Choice(quick, "質問候補のみ", "ローカル LLM", "Groq", "OpenAI", "OpenAI 互換");
+        provider.MinWidth = 128;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(provider, "推論方式");
         Add(settingsPanel, "既存ローカル LLM を事前に読み込む", async () =>
         {
             if (provider.SelectedIndex != 1 || !File.Exists(LlmModelFile) || !await assistLocal.WaitAsync(0))
@@ -93,7 +151,13 @@ public sealed partial class MainWindow
             finally { assistLocal.Release(); }
         });
         var presetRow = Row(settingsPanel);
-        var presets = Choice(presetRow, lib.Presets.Keys.ToArray());
+        var presets = Choice(quick, lib.Presets.Keys.ToArray());
+        presets.MaxWidth = 190;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(presets, "用途プリセット");
+        presets.Visibility = Visibility.Collapsed;
+        var modeDescription = Label("疑問文や依頼を端末内で検出します");
+        modeDescription.FontSize = 12;
+        settingsPanel.Children.Insert(0, modeDescription);
         var checks = new List<CheckBox>();
         foreach (var group in new[] { "質問 回答 即時要約 意図 用語", "重要事項 TODO 質問提案 整合性 累積要約" })
         {
@@ -101,17 +165,21 @@ public sealed partial class MainWindow
             foreach (var mode in group.Split(' '))
             {
                 var cb = new CheckBox { Content = mode, MinWidth = 0, IsChecked = mode == "質問" };
-                cb.Click += (_, _) => Stop();
+                cb.Click += (_, _) => { Stop(); modeDescription.Text = string.Join(" ・ ", Modes()); };
                 checks.Add(cb); row.Children.Add(cb);
             }
         }
         string[] Modes() => checks.Where(x => x.IsChecked == true).Select(x => (string)x.Content).ToArray();
         presets.SelectedItem = "カスタム";
+        Action? applyPreset = null;
         presets.SelectionChanged += (_, _) =>
         {
+            bool running = assistWorker != null && !assistTesting;
             Stop();
             if (presets.SelectedItem is string name && lib.Presets.TryGetValue(name, out var modes))
                 foreach (var cb in checks) cb.IsChecked = modes.Contains((string)cb.Content);
+            if (provider.SelectedIndex != 0) modeDescription.Text = string.Join(" ・ ", Modes());
+            if (running) applyPreset?.Invoke();
         };
         var presetName = Box(settingsPanel, "プリセット名（別名で複製）");
         void Save()
@@ -194,6 +262,9 @@ public sealed partial class MainWindow
         provider.SelectionChanged += (_, _) =>
         {
             Stop(); key.Password = ""; consent.IsChecked = false; model.Text = "";
+            presets.Visibility = provider.SelectedIndex == 0 ? Visibility.Collapsed : Visibility.Visible;
+            modeDescription.Text = provider.SelectedIndex == 0 ? "疑問文や依頼を端末内で検出します" : string.Join(" ・ ", Modes());
+            Details(provider.SelectedIndex >= 2);
             url.Text = provider.SelectedIndex switch { 2 => "https://api.groq.com/openai/v1", 3 => "https://api.openai.com/v1", _ => "" };
         };
         url.TextChanged += (_, _) => { Stop(); available.Visibility = Visibility.Collapsed; key.Password = ""; consent.IsChecked = false; };
@@ -225,7 +296,7 @@ public sealed partial class MainWindow
         {
             try
             {
-                var picker = new FileOpenPicker(win.AppWindow.Id);
+                var picker = new FileOpenPicker(AppWindow.Id);
                 foreach (var ext in ".txt .md .csv .json .pdf .docx .pptx".Split(' ')) picker.FileTypeFilter.Add(ext);
                 if (await picker.PickSingleFileAsync() is not { } item) return;
                 var text = await Task.Run(() => AssistLibrary.Extract(item.Path));
@@ -246,7 +317,7 @@ public sealed partial class MainWindow
         {
             try
             {
-                var picker = new FileSavePicker(win.AppWindow.Id) { SuggestedFileName = "LiveAssist" + extension };
+                var picker = new FileSavePicker(AppWindow.Id) { SuggestedFileName = "LiveAssist" + extension };
                 picker.FileTypeChoices.Add("Live Assist", new List<string> { extension });
                 if (await picker.PickSaveFileAsync() is { } target) await File.WriteAllTextAsync(target.Path, text);
             }
@@ -258,7 +329,7 @@ public sealed partial class MainWindow
         {
             try
             {
-                var picker = new FileOpenPicker(win.AppWindow.Id);
+                var picker = new FileOpenPicker(AppWindow.Id);
                 picker.FileTypeFilter.Add(".json");
                 if (await picker.PickSingleFileAsync() is not { } source) return;
                 var imported = JsonSerializer.Deserialize<Dictionary<string,string[]>>(await File.ReadAllTextAsync(source.Path))!;
@@ -327,11 +398,16 @@ public sealed partial class MainWindow
                 }
                 card.Children.Clear();
                 string speaker = e.SpeakerId > 0 ? $"話者 {e.SpeakerId} ({e.SpeakerConfidence:P0})" : "話者不明";
-                card.Children.Add(Label($"{e.Time}   {speaker}   {string.Join(" / ", modes)}\n{e.English}"));
+                var source = Label($"{e.Time}   {speaker}   {string.Join(" / ", modes)}\n{e.English}");
+                source.FontSize = 12;
+                source.Opacity = .8;
+                card.Children.Add(source);
                 var answer = Label(r.Text); answer.FontSize = 17; card.Children.Add(answer);
                 var u = r.Usage;
-                state.Text = $"{label} • {r.Status}   {u.Requests}回   入力 {u.Input} / 出力 {u.Output} / キャッシュ {u.Cached}   推定 {u.Cost:F6} / 日 {u.Day:F6} / 月 {u.Month:F6} {(u.Estimated ? "（トークン概算含む）" : "")}";
-                card.Children.Add(Label($"{r.Model}   {r.Status}   {r.Ms} ms   初回 {r.First} ms"));
+                state.Text = !remote ? $"{label} • {r.Status}" : $"{label} • {r.Status}   {u.Requests}回   入力 {u.Input} / 出力 {u.Output} / キャッシュ {u.Cached}   推定 {u.Cost:F6} / 日 {u.Day:F6} / 月 {u.Month:F6} {(u.Estimated ? "（トークン概算含む）" : "")}";
+                var timing = Label($"{r.Model}   {r.Status}   {r.Ms} ms" + (r.First > 0 ? $"   初回 {r.First} ms" : ""));
+                timing.FontSize = 12; timing.Opacity = .8;
+                card.Children.Add(timing);
                 if (r.Status is "生成中" or "推論中") return;
                 var row = Row(card);
                 Add(row, "コピー", () => { var data = new DataPackage(); data.SetText(r.Text); Clipboard.SetContent(data); });
@@ -370,16 +446,20 @@ public sealed partial class MainWindow
             assistTesting = test; assistWorker = worker; worker.Start();
             resetAssist = test ? Stop : () => { try { Start(); } catch { Stop(); } };
             state.Text = label + " • 確定発話を待機中";
-            setup.IsExpanded = false;
+            Details(false);
             if (test) worker.Post(new(--manualId, 1, "test", true, 0, 0, "", false, false, "", true, true));
         }
         // 設定編集中に古い送信先・資料で推論し続けない。
         foreach (var field in new[] { options, custom, model }) field.TextChanged += (_, _) => Stop();
         foreach (var field in new[] { duration, format, level, lines }) field.SelectionChanged += (_, _) => Stop();
         key.PasswordChanged += (_, _) => Stop();
-        Add(actions, "開始・適用", () => Start());
+        Add(actions, "適用", () => Start());
         Add(actions, "停止", Stop);
-        Add(actions, "手動実行", () =>
+        actions.Children.Add(setup);
+        actions.Children.Add(close);
+        var manual = Box(body, "手動入力（空欄で直近の確定発話を使用）");
+        var tools = Row(body);
+        Add(tools, "手動実行", () =>
         {
             var text = string.IsNullOrWhiteSpace(manual.Text) ? history.LastOrDefault(h => h.Caption.Final)?.Caption.English : manual.Text;
             if (string.IsNullOrWhiteSpace(text)) { state.Text = "発話または入力が必要です"; return; }
@@ -387,10 +467,20 @@ public sealed partial class MainWindow
             if (assistWorker == null) Start();
             assistWorker?.Post(new(--manualId, 1, text, true, 0, 0, "", false, false, DateTime.Now.ToString("HH:mm:ss"), true, false));
         });
-        Add(actions, "接続テスト", () => { if (provider.SelectedIndex >= 2) Start(true); else state.Text = "API を選択してください"; });
-        Add(actions, "履歴保存", () => _ = ExportAsync(".txt", string.Join("\n\n", results.Children.OfType<StackPanel>()
+        Add(settingsPanel, "接続テスト", () => { if (provider.SelectedIndex >= 2) Start(true); else state.Text = "API を選択してください"; });
+        Add(tools, "履歴保存", () => _ = ExportAsync(".txt", string.Join("\n\n", results.Children.OfType<StackPanel>()
             .Select(c => string.Join("\n", c.Children.OfType<TextBlock>().Take(3).Select(t => t.Text))))));
-        win.Activate();
+        // 本体の入力・録音セッションとは独立。再表示時もクラウド送信は明示操作まで再開しない。
+        applyPreset = () => { try { Start(); } catch { Stop(); } };
+        resumeAssist = () =>
+        {
+            if (provider.SelectedIndex == 0 && !verify)
+            {
+                try { Start(); } catch { state.Text = "設定を確認し、開始・適用を押してください"; }
+            }
+        };
+        AssistPane.Child = host;
+        OpenAssist();
         if (verify) _ = VerifyAsync();
         async Task VerifyAsync()
         {
@@ -410,6 +500,24 @@ public sealed partial class MainWindow
                 var answer = cards[1].Children.OfType<TextBlock>().ElementAt(1).Text;
                 pass = interim && answer.Contains("なぜ") && answer.Contains("利点");
                 report = $"PASS={pass} interim={interim} elapsed={timer.ElapsedMilliseconds}ms {answer}";
+                await Task.Delay(300);
+                await CaptureElementAsync(Root, Path.Combine(root, "artifacts", "assist-inline.png"));
+                bool docked = AssistToggle.IsChecked == true && AssistPane.ActualWidth > 200 && CaptionList.ActualWidth > 100
+                    && AssistPane.XamlRoot == CaptionList.XamlRoot && AudioSelector.IsEnabled && RecordToggle.IsEnabled;
+                CaptionClick(CaptionButton, new RoutedEventArgs());
+                await Task.Delay(120);
+                bool captions = captionWindow != null && ((Microsoft.UI.Windowing.OverlappedPresenter)AppWindow.Presenter).State != Microsoft.UI.Windowing.OverlappedPresenterState.Minimized;
+                CaptionClick(CaptionButton, new RoutedEventArgs());
+                ShowSummaryPane(true);
+                await Task.Delay(150);
+                bool shared = SummaryPane.ActualWidth > 200 && AssistPane.ActualWidth > 200 && CaptionList.ActualWidth > 120;
+                ShowSummaryPane(false);
+                var session = captionStop;
+                CloseAssist();
+                bool kept = assistWorker == null && captionStop == session && !session.IsCancellationRequested && CaptionList.Margin.Right == 0;
+                OpenAssist();
+                pass &= docked && captions && kept && shared;
+                report += $"\ninline={docked} captions={captions} session={kept} summary={shared}";
                 if (Environment.GetCommandLineArgs().Contains("--verify-assist-local"))
                 {
                     provider.SelectedIndex = 1;

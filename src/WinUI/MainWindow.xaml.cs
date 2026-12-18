@@ -89,6 +89,7 @@ public sealed partial class MainWindow : Window
         if (Environment.GetCommandLineArgs().Contains("--verify-npu")) { settings.InferenceDevice = "npu"; settings.CpuOnly = false; }
         if (Environment.GetCommandLineArgs().Contains("--verify-cuda")) { settings.InferenceDevice = "cuda"; settings.CpuOnly = false; settings.CaptionMode = "translate"; settings.UseLocalLlm = false; }
         InitializeComponent();
+        Root.SizeChanged += (_, _) => { if (AssistPane.Visibility == Visibility.Visible) ArrangeSupportPanes(); };
         if (Environment.GetCommandLineArgs().Contains("--verify-live-assist"))
             Root.Loaded += (_, e) => AssistClick(this, e);
         CaptionList.ItemsSource = history; InitializeTranscriptSelection(); InitializeInlineEditing(); InitializeLiveSummary(); InitializeRecordingPlayback(); InitializeStatusDetails(); InitializeTranscriptTools(); InitializeCommandStates(); followTimer.Tick += FollowHistory; hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
@@ -160,7 +161,7 @@ public sealed partial class MainWindow : Window
     private async Task ShutdownAsync()
     {
         if (closing) return;
-        closing = true; assistWindow?.Close(); ClosePlayback(); updateStop.Cancel(); timer.Stop(); toolLlm?.Dispose(); toolLlm = null; followTimer.Stop(); autosaveTimer.Stop(); captionWindow?.Close(); modelHelpWindow?.Close(); settingsWindow?.Close();
+        closing = true; stopAssist?.Invoke(); ClosePlayback(); updateStop.Cancel(); timer.Stop(); toolLlm?.Dispose(); toolLlm = null; followTimer.Stop(); autosaveTimer.Stop(); captionWindow?.Close(); modelHelpWindow?.Close(); settingsWindow?.Close();
         AppWindow.Hide();
         await Task.Yield(); // Complete the native Closing callback before destroying the window.
         try
@@ -683,7 +684,7 @@ public sealed partial class MainWindow : Window
         captionWindow.Closed += (_, _) => { captionWindow = null; if (!closing) { CaptionButtonText.Text = "字幕"; RenderCaptions(); ((OverlappedPresenter)AppWindow.Presenter).Restore(); Activate(); } };
         CaptionButtonText.Text = "字幕を閉じる"; captionWindow.Activate(); playbackCaptionIndex = -2; RenderCaptions(); captionWindow.HideIfIdle();
         if (replay) { Status("録音の再生位置に合わせて字幕を表示します。「再生」を押すか、文章をクリックしてください。"); return; }
-        ((OverlappedPresenter)AppWindow.Presenter).Minimize();
+        if (AssistPane.Visibility != Visibility.Visible) ((OverlappedPresenter)AppWindow.Presenter).Minimize();
         if (captionStop is null && !Environment.GetCommandLineArgs().Any(a => a.StartsWith("--verify"))) _ = StartAsync();
     }
     private async void SaveClick(object sender, RoutedEventArgs e)
@@ -850,12 +851,28 @@ public sealed partial class MainWindow : Window
         return microphone.AudioMeterInformation.MasterPeakValue >= .004f;
     }
     private AudioInputSelection SelectedAudio() => new(settings.AudioInputKind, settings.AudioDeviceId, settings.AudioProcessId, settings.AudioProcessStarted);
+    private void WindowsEngineClick(object sender, RoutedEventArgs e)
+    {
+        // 録音や文字起こしの途中で入力経路を切り替えない。
+        if (captionStop != null || recordingStop != null || inputChanging || modeChanging || settingsWindow != null)
+        {
+            WindowsEngineMenu.IsChecked = settings.SpeechEngine == "windows-live";
+            return;
+        }
+        settings.SpeechEngine = WindowsEngineMenu.IsChecked ? "windows-live" : "whisper";
+        RefreshAudioInputs();
+        ApplySettings();
+        settings.Save();
+        Status(WindowsEngineMenu.IsChecked ? "Windows ライブキャプション連携を選択しました" : "Whisper を選択しました");
+    }
+
     private void RefreshAudioInputs()
     {
         refreshingAudio = true;
         try
         {
             bool windows = settings.SpeechEngine == "windows-live";
+            WindowsEngineMenu.IsChecked = windows;
             if (windows)
             {
                 var normalized = WindowsCaptionInputPolicy.Normalize(SelectedAudio());
@@ -1284,9 +1301,9 @@ public sealed partial class MainWindow : Window
                 finally { checkUpdates.IsEnabled = true; }
             };
             content.Children.Add(checkUpdates); content.Children.Add(settingsUpdateNotice);
-            Section("Live Assist", "発話ごとの質問検知、資料参照、AI回答と利用量を別ウィンドウで管理します。");
+            Section("Live Assist", "本体の「Live Assist」で質問検知、資料参照、AI回答と利用量を管理します。");
             var assistButton = new Button { Content = "Live Assist を開く" };
-            assistButton.Click += AssistClick;
+            assistButton.Click += (_, e) => { window.Close(); AssistClick(this, e); };
             content.Children.Add(assistButton);
             Section("診断", "問題が起きたときの処理時間や実行デバイスを表示します。");
             Toggle("診断情報を表示", settings.Diagnostics, v => settings.Diagnostics = v);

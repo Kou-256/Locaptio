@@ -51,6 +51,7 @@ public sealed partial class MainWindow
         Set(!busy && review, RetranscribeButton, RetranscribeMenuItem, SyncButton, SyncMenuItem, VersionsButton, VersionsMenuItem);
         Set(!busy, LibraryButton, ImportButton, MoreButton);
         Set(!busy && (recording || playbackDocument is not null), SearchButton);
+        Set(!busy && !live && !recording && !inputChanging && !modeChanging && settingsWindow == null, WindowsEngineMenu);
         Set(!exclusiveTask, CaptionButton);
         // Audio and video recording exclude each other; each button stops its own recording.
         Set(!busy && (recordingStop is null || VideoRecording), VideoToggle);

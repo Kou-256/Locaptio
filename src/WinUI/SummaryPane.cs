@@ -60,14 +60,35 @@ public sealed partial class MainWindow
     {
         // Popped out: the separate window is the summary pane.
         if (summaryWindow is not null) { if (visible) summaryWindow.Activate(); else summaryWindow.Close(); return; }
-        SummaryPane.Width = Math.Clamp(settings.SummaryPaneWidth, 260, Math.Max(260, Root.ActualWidth > 0 ? Root.ActualWidth * .7 : 900));
-        SummaryPane.Visibility = SummaryResizeGrip.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        SummaryResizeGrip.Margin = new Thickness(0, 24, SummaryPane.Width + 2, 24);
-        // The pane sits beside the transcript rather than over it.
-        double reserved = visible ? SummaryPane.Width + 10 : 0;
-        CaptionList.Margin = new Thickness(0, 0, reserved, 0); Header.Margin = new Thickness(0, 0, reserved, 0);
-        ResumeHistoryButton.Margin = new Thickness(0, 0, 24 + reserved, 12);
+        SummaryPane.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        ArrangeSupportPanes();
         if (visible) EnsurePlaybackSpace();
+    }
+
+    // 音声・録画ツールは本体のまま。狭いときは補助欄だけを上下に分ける。
+    private void ArrangeSupportPanes()
+    {
+        bool assist = AssistPane.Visibility == Visibility.Visible;
+        bool summary = SummaryPane.Visibility == Visibility.Visible;
+        double width = Root.ActualWidth > 0 ? Root.ActualWidth : 1080;
+        double assistWidth = Math.Clamp(width * .42, 340, 540);
+        assistWidth = Math.Min(assistWidth, Math.Max(220, width - 210));
+        if (assist && summary && width >= 830) assistWidth = Math.Clamp(width * .36, 308, 500);
+        bool stack = assist && summary && width < 830;
+        double summaryMax = assist ? width - assistWidth - 340 : width * .7;
+        AssistPane.Width = assistWidth;
+        SummaryPane.Width = stack ? assistWidth : Math.Clamp(settings.SummaryPaneWidth, 260, Math.Max(260, summaryMax));
+        SupportArea.RowDefinitions[1].Height = stack ? new GridLength(.8, GridUnitType.Star) : GridLength.Auto;
+        SupportArea.RowSpacing = stack ? 8 : 0;
+        SupportArea.ColumnSpacing = assist && summary && !stack ? 8 : 0;
+        Grid.SetColumn(SummaryPane, stack ? 0 : 1);
+        Grid.SetRow(SummaryPane, stack ? 1 : 0);
+        SummaryResizeGrip.Visibility = summary && !stack ? Visibility.Visible : Visibility.Collapsed;
+        double reserved = (assist ? assistWidth + 10 : 0) + (summary && !stack ? SummaryPane.Width + (assist ? 8 : 10) : 0);
+        SummaryResizeGrip.Margin = new Thickness(0, 24, Math.Max(0, reserved - 8), 24);
+        EmptyState.Margin = new Thickness(0, 0, assist ? reserved : 0, 0);
+        CaptionList.Margin = Header.Margin = new Thickness(0, 0, reserved, 0);
+        ResumeHistoryButton.Margin = new Thickness(0, 0, 24 + reserved, 12);
     }
     private void ClearSummary()
     {
