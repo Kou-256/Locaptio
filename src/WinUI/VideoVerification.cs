@@ -45,6 +45,8 @@ public sealed partial class MainWindow
         string saved = System.Text.Json.JsonSerializer.Serialize(settings);
         try
         {
+            bool withAssist = Environment.GetCommandLineArgs().Contains("--with-assist");
+            if (withAssist) AssistClick(this, new RoutedEventArgs());
             Title = "Locaptio — 録画の検証";
             settings.BackgroundOpacity = 1; settings.CaptionMode = "japanese"; ApplySettings();
             var size = AppWindow.Size; await Task.Delay(300);
@@ -85,6 +87,12 @@ public sealed partial class MainWindow
             // 1.2 s before the pause + 0.5 s after it; Windows caption timing also subtracts its 1 s estimate.
             double expected = 1.7 - (recordingTranscript.Approximate ? 1 : 0);
             Check(snapshot.Phrases.Length == 2 && Math.Abs(snapshot.Phrases[1].Seconds - expected) < .45, "pause excluded from the video clock: " + string.Join(", ", snapshot.Phrases.Select(p => $"{p.Seconds:F2}")));
+            if (withAssist)
+            {
+                Check(assistWorker != null && VideoRecording, "Live Assist active while recording");
+                CloseAssist();
+                Check(VideoRecording && VideoToggle.IsChecked == true, "video continues after closing Live Assist");
+            }
             string recorded = recordingPath;
             await StopAllAsync();
             for (int i = 0; i < 100 && (recordingStop is not null || !reviewingRecording); i++) await Task.Delay(100);
@@ -93,6 +101,9 @@ public sealed partial class MainWindow
             Check(File.Exists(recorded) && video.Duration.TotalSeconds is > 2 and < 5 && video.Width > 0 && Directory.GetFiles(Path.GetDirectoryName(recorded)!, "スクリーンショット_*.png").Length == 1
                 && bookmarks.Any(b => b.Label == "スクリーンショット"), "video, screenshot and its bookmark saved");
             Check(reviewingRecording && playbackPath == recorded && RecordingLibrary.List(work).Any(r => r.AudioPath == recorded), "recording opens for review and is in the library");
+
+            // 併用試験では自ウィンドウの録画と保存までに限定する。
+            if (withAssist) return;
 
             // Replay with the video on screen and the caption over it.
             Check(EnsurePlayback() && playbackReader is VideoPlaybackClock && VideoPanel.Visibility == Visibility.Visible, "video replay");

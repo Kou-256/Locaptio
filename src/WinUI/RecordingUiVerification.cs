@@ -24,6 +24,7 @@ public sealed partial class MainWindow
             captionsForVerification = async (token, _) => await Task.Delay(Timeout.Infinite, token);
             settings.AudioDeviceId = ""; settings.AudioProcessId = Environment.ProcessId;
             using (var current = Process.GetCurrentProcess()) settings.AudioProcessStarted = current.StartTime.ToUniversalTime().Ticks;
+            if (Environment.GetCommandLineArgs().Contains("--with-assist")) AssistClick(this, new RoutedEventArgs());
             ClearCaptions(); captionStop = new();
             for (int i = 1; i <= 300; i++) UpdateCaption(new(i, 1, $"文字起こしの履歴 {i:D3}", null, true, Stopwatch.GetTimestamp(), 0, 0));
             settings.RecordingSaveDirectory = Path.Combine(root, "artifacts", "recording-checkbox-test");
@@ -52,6 +53,14 @@ public sealed partial class MainWindow
             await Task.Delay(700);
             recordingFilePickerForVerification = null;
             if (recordingStop is null) throw new Exception("Recorder did not remain active");
+            if (Environment.GetCommandLineArgs().Contains("--with-assist"))
+            {
+                var activeRecording = recordingStop;
+                if (assistWorker == null) throw new Exception("Live Assist did not start");
+                CloseAssist();
+                if (activeRecording != recordingStop || activeRecording.IsCancellationRequested)
+                    throw new Exception("Live Assist interrupted recording");
+            }
             bool automaticRecording = RecordToggle.IsChecked == true && !dialogOpen
                 && Path.GetFileName(recordingPath) == Path.GetFileName(namedPath) && File.Exists(recordingPath) && waitsForName && cancelDoesNotRecord;
             for (int i = 1; i <= 300; i++) UpdateCaption(new(i, 1, $"文字起こしの履歴 {i:D3}", null, true, Stopwatch.GetTimestamp(), 0, 0));

@@ -3,7 +3,7 @@
 <p align="center">Local captions, translation & audio recording for Windows 11</p>
 <p align="center"><b>日本語</b> · <a href="README.en.md">English</a> · <a href="https://locaptio.vercel.app">公式サイト</a> · <a href="https://github.com/Kou-256/Locaptio/releases/download/v1.0.64/Locaptio-Setup-1.0.64-x64.exe">Download</a> · <a href="https://github.com/Kou-256/Locaptio/issues">Issues</a></p>
 
-**試験機能 [Live Assist](docs/live-assist.md)** は専用ビルドの設定から開きます。既定では停止しており、質問候補と既存ローカル LLM はオフラインで動作します。API を選択して許可すると、発話・履歴・関連資料を指定先に送ります。
+**試験機能 [Live Assist](docs/live-assist.md)** は専用ビルドの本体ツールバーから開きます。既定では停止しており、質問候補と既存ローカル LLM はオフラインで動作します。API を選択して許可すると、発話・履歴・関連資料を指定先に送ります。
 
 Windows 11向けの、ローカル音声認識・英日翻訳・字幕オーバーレイ・録音アプリです。動画や会議の音声を読みながら、必要な文章と音声を保存できます。
 

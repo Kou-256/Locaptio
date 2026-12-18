@@ -2,7 +2,7 @@
 
 ## 未リリース • Live Assist 試験版
 
-- 確定字幕から質問候補を表示する独立ウィンドウ、ローカル LLM、OpenAI 互換ストリーミング、資料検索と利用量管理を追加。制限とビルド手順は [Live Assist](docs/live-assist.md) を参照。
+- 確定字幕から質問候補を表示する本体内の切り替えパネル、ローカル LLM、OpenAI 互換ストリーミング、資料検索と利用量管理を追加。制限とビルド手順は [Live Assist](docs/live-assist.md) を参照。
 
 ## 1.0.64 — Transcribe with Bluetooth headphones
 
