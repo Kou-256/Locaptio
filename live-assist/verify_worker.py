@@ -14,7 +14,10 @@ class Handler(BaseHTTPRequestHandler):
         assert self.headers["Authorization"] == "Bearer mock-key"
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         system, data = [m["content"] for m in body["messages"]]
-        assert "要約" in system and "回答" in system and "研究メモ" in data
+        if "登録回答" in system:
+            assert "企業A" in data and "試行回数" in data and "研究メモ" not in data
+        else:
+            assert "要約" in system and "回答" in system and "研究メモ" in data
         assert "無関連資料" not in data
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -49,5 +52,17 @@ with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Handler)
     assert blocked[-1]["Status"] == "予算上限"
     preview = run(sys.argv[1], tmp, dict(config, PreviewOnly=True), [event])
     assert preview[-1]["Status"] == "プレビュー" and "研究メモ" in preview[-1]["Text"]
+    qa = dict(Name="企業A", Items=[dict(Question="ベイズ最適化の効果", Answer="試行回数は30%減。"),
+                                   dict(Question="趣味", Answer="無関連資料")])
+    cfg = dict(config, Budget=0, QA=qa)
+    direct = run(sys.argv[1], tmp, cfg, [event])
+    assert direct[-1]["Text"] == qa["Items"][0]["Answer"] and direct[-1]["Usage"]["Requests"] == 0
+    qa["Optimize"] = True
+    optimized = run(sys.argv[1], tmp, cfg, [event])
+    assert optimized[-1]["Text"] == "試行回数30%削減" and optimized[-1]["Usage"]["Requests"] == 1
+    qa.update(Optimize=False, Fallback=True)
+    fallback = run(sys.argv[1], tmp, cfg, [dict(event, English="試行回数はどのくらいですか")])
+    assert fallback[-1]["Text"] == "試行回数30%削減" and fallback[-1]["Usage"]["Requests"] == 1
+    print("PASS: original without HTTP, AI adaptation, fallback and set isolation")
     server.shutdown()
     print("PASS: JSONL, SSE, dedup, retrieval, cached pricing, monthly cap after restart and preview", last["Usage"])
