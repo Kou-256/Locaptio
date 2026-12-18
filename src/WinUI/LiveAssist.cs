@@ -142,10 +142,24 @@ public sealed partial class MainWindow
         selection.Children.Add(practiceQuestion);
         var practiceRow = Row(selection);
         Action? openSets = null;
+        const double tabHeight = 36;
+        TextBlock TabIcon(Button button, string icon)
+        {
+            button.Height = tabHeight;
+            button.Padding = new Thickness(10, 0, 10, 0);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            row.Children.Add(new AssistIcon { Kind = icon });
+            var label = new TextBlock { Text = (string)button.Content, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(label);
+            button.Content = row;
+            return label;
+        }
         var qaButton = Add(quick, "Q&A", () => openSets?.Invoke());
+        var qaLabel = TabIcon(qaButton, "qa");
         bool promptOnly = false;
         Action? openPrompt = null;
         var promptButton = Add(quick, "プロンプト", () => openPrompt?.Invoke());
+        var promptLabel = TabIcon(promptButton, "prompt");
         var setup = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton { Content = "詳細", Padding = new Thickness(8,4,8,4) };
         ToolTipService.SetToolTip(setup, "モード詳細・接続・参考資料");
         settingsPanel.Visibility = Visibility.Collapsed;
@@ -162,6 +176,8 @@ public sealed partial class MainWindow
         body.Children.Add(results);
         var provider = Choice(quick, "質問候補のみ", "ローカル LLM", "Groq", "OpenAI", "OpenAI 互換");
         provider.MinWidth = 128;
+        provider.Height = tabHeight;
+        provider.ItemTemplate = (DataTemplate)Root.Resources["AssistEngineItem"];
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(provider, "推論方式");
         Add(settingsPanel, "既存ローカル LLM を事前に読み込む", async () =>
         {
@@ -178,7 +194,9 @@ public sealed partial class MainWindow
         });
         var presetRow = Row(settingsPanel);
         var presets = Choice(quick, lib.Presets.Keys.ToArray());
-        presets.MaxWidth = 190;
+        presets.Height = tabHeight;
+        presets.ItemTemplate = (DataTemplate)Root.Resources["AssistPresetItem"];
+        presets.MaxWidth = 210;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(presets, "用途プリセット");
         presets.Visibility = Visibility.Collapsed;
         var modeDescription = Label("疑問文や依頼を端末内で検出します");
@@ -555,6 +573,8 @@ public sealed partial class MainWindow
         foreach (var field in new[] { duration, format, level, lines }) field.SelectionChanged += (_, _) => Stop();
         key.PasswordChanged += (_, _) => Stop();
         var changeSet = Add(actions, "Q&A ▾", () => openSets?.Invoke());
+        TabIcon(changeSet, "qa");
+        changeSet.Height = 29;
         changeSet.Visibility = Visibility.Collapsed;
         ToolTipService.SetToolTip(changeSet, "Q&A セット変更");
         var apply = Add(actions, "適用", () => Start());
@@ -600,10 +620,10 @@ public sealed partial class MainWindow
             promptPanel.Visibility = Visibility.Collapsed;
             custom.Visibility = Visibility.Visible;
             promptButton.Visibility = set == null ? Visibility.Visible : Visibility.Collapsed;
-            promptButton.Content = "プロンプト";
+            promptLabel.Text = "プロンプト";
             selection.Visibility = set == null ? Visibility.Collapsed : Visibility.Visible;
             chosen.Text = practice ? $"AI面接　{set!.Name}" : set == null ? "" : $"{set.Name}　{set.Description}";
-            qaButton.Content = set == null ? "Q&A" : "セット変更";
+            qaLabel.Text = set == null ? "Q&A" : "セット変更";
             ToolTipService.SetToolTip(qaButton, "Q&A を登録・選択");
             provider.Visibility = !practice && set is { NeedsAI: false } ? Visibility.Collapsed : Visibility.Visible;
             presets.Visibility = set == null && provider.SelectedIndex != 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -617,7 +637,7 @@ public sealed partial class MainWindow
         {
             Stop();
             promptOnly = !promptOnly;
-            promptButton.Content = promptOnly ? "通常に戻る" : "プロンプト";
+            promptLabel.Text = promptOnly ? "通常に戻る" : "プロンプト";
             if (promptOnly && provider.SelectedIndex == 0) provider.SelectedIndex = 1;
             presets.Visibility = promptOnly || provider.SelectedIndex == 0 ? Visibility.Collapsed : Visibility.Visible;
             promptPanel.Visibility = promptOnly ? Visibility.Visible : Visibility.Collapsed;
@@ -743,6 +763,11 @@ public sealed partial class MainWindow
                 report = $"PASS={pass} interim={interim} elapsed={timer.ElapsedMilliseconds}ms {answer}";
                 await Task.Delay(300);
                 await CaptureElementAsync(Root, Path.Combine(root, "artifacts", "assist-inline.png"));
+                bool tabs = qaButton.ActualHeight == tabHeight && promptButton.ActualHeight == tabHeight && provider.ActualHeight == tabHeight
+                    && new FrameworkElement[] { qaButton, promptButton, provider }.All(tab =>
+                        Descendant<AssistIcon>(tab) is { ActualWidth: 18, ActualHeight: 18, HasPath: true });
+                report += $"\ntabs={tabs}";
+                pass &= tabs;
                 bool docked = AssistToggle.IsChecked == true && AssistPane.ActualWidth > 200 && CaptionList.ActualWidth > 100
                     && AssistPane.XamlRoot == CaptionList.XamlRoot && AudioSelector.IsEnabled && RecordToggle.IsEnabled;
                 CaptionClick(CaptionButton, new RoutedEventArgs());

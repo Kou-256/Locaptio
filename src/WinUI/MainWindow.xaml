@@ -1,5 +1,19 @@
 <Window x:Class="Locaptio.WinUI.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="using:Locaptio.WinUI" Title="Locaptio">
  <Grid x:Name="Root" AllowDrop="True" DragOver="AudioDragOver" Drop="AudioDrop" RequestedTheme="Dark" Background="#363636" Padding="12" RowSpacing="6">
+  <Grid.Resources>
+   <DataTemplate x:Key="AssistEngineItem">
+    <StackPanel Orientation="Horizontal" Spacing="7">
+     <local:AssistIcon Kind="engine"/>
+     <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+    </StackPanel>
+   </DataTemplate>
+   <DataTemplate x:Key="AssistPresetItem">
+    <StackPanel Orientation="Horizontal" Spacing="7">
+     <local:AssistIcon Kind="preset"/>
+     <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+    </StackPanel>
+   </DataTemplate>
+  </Grid.Resources>
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <MenuBar x:Name="HeaderMenu" RequestedTheme="Light" Background="#F5F7FA" Margin="-12,-12,-12,0" Padding="6,0" MinHeight="32" AutomationProperties.Name="メニューバー">
    <MenuBar.Resources><Style TargetType="MenuBarItem"><Setter Property="FontSize" Value="14"/><Setter Property="Padding" Value="10,4"/><Setter Property="MinHeight" Value="30"/></Style></MenuBar.Resources>
@@ -252,7 +266,7 @@
    <InfoBar x:Name="WindowsCaptionWarning" Severity="Warning" IsOpen="False" IsClosable="False" Title="Windowsライブキャプションとの接続が切れました"/>
    <InfoBar x:Name="OutputRoutingWarning" Severity="Warning" IsOpen="False" IsClosable="True" Closed="OutputRoutingClosed"><InfoBar.ActionButton><Button x:Name="UseOutputButton" Style="{StaticResource AccentButtonStyle}" Click="UseOutputClick"/></InfoBar.ActionButton><HyperlinkButton Content="サウンドの設定を開く" Click="OpenSoundSettingsClick" Padding="0,0,0,8"/></InfoBar>
    <InfoBar x:Name="WindowsLanguageWarning" Severity="Warning" IsOpen="False" IsClosable="True" Title="Windows字幕の言語を確認してください"/>
-   <InfoBar x:Name="WindowsMicrophoneNotice" Severity="Informational" IsOpen="False" IsClosable="True" Title="Windows字幕でマイクを使うには" Message="Windowsライブキャプションの設定 → 基本設定 → マイク音声を含めるをONにしてください。Windowsの既定の入力を使用し、PC音声と重なるとPC音声が優先されます。マイクのアクセス許可が必要な場合はWindows側で許可してください。"/>
+   <InfoBar x:Name="WindowsMicrophoneNotice" Severity="Informational" IsOpen="False" IsClosable="True" Title="Windows字幕でマイクを使うには" Message="Windows字幕の「オーディオ ソース」で入力を確認してください。Live Assistの分離時はWindows側のマイクをオフにします。マイクのアクセス許可が必要な場合はWindows側で許可してください。"/>
    <StackPanel x:Name="PreparationPanel" Spacing="3" Visibility="Collapsed" ToolTipService.ToolTip="割合は完了した準備工程の割合です。残り時間やNPUコンパイル内部の進捗を推測した値ではありません。">
     <TextBlock x:Name="PreparationText" FontSize="12" Foreground="#FFFFFF" TextWrapping="Wrap"/>
     <ProgressBar x:Name="PreparationBar" Minimum="0" Maximum="100" Height="5"/>
