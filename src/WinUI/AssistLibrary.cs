@@ -7,6 +7,7 @@ namespace Locaptio.WinUI;
 internal sealed record AssistDoc(string Profile, string Name, string Text, bool Enabled);
 internal sealed class AssistLibrary
 {
+    public List<AssistSet> QuestionSets { get; set; } = [];
     public List<AssistDoc> Docs { get; set; } = [];
     public Dictionary<string, string[]> Presets { get; set; } = new()
     {
@@ -17,6 +18,7 @@ internal sealed class AssistLibrary
         ["講義・セミナー"] = ["即時要約","用語","重要事項","質問提案"],
         ["カスタム"] = ["質問"]
     };
+    public Dictionary<string, string> Prompts { get; set; } = new();
     public string Custom { get; set; } = "";
     public string Options { get; set; } = """
         {
