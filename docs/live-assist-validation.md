@@ -1,5 +1,11 @@
 # Live Assist 実装・検証記録
 
+## 文脈判定と質問履歴
+
+`--verify-live-assist --verify-assist-qa --verify-assist-local` で合成の確定字幕「あなたの研究内容を教えてください。」から研究概要を検索し、試行回数を30%削減した旨の回答と途中表示を確認。テスト機の読み込み済み Qwen3-4B での一例はローカル推論開始から初回出力まで142 ms、確定字幕を渡してから回答確認まで656 ms。「その研究についてもう少し詳しく。」は文脈判定を含め877 ms でした。実音声の認識時間やモデルの初回ロードは含みません。
+
+`--verify-live-assist --verify-assist-restore` で別プロセスから検証用履歴5件を読み戻し、推論を開始せずに質問と回答を復元できました。実際のユーザー履歴には触れません。Go のテストと verify_worker.py で分割字幕の結合、文脈判定後の検索、案内除外を確認しました。
+
 ## Windows の音声ソースと開始ボタン
 
 --verify-windows-start で本体の「開始」を操作し、音声設定完了後の Windows 字幕への接続、停止、開始ボタンの再有効化を確認します。テスト機で AudioSourceMenuFlyoutSubItem、SystemAudioMenuFlyoutItem、MicrophoneMenuFlyoutItem を確認。PC 音声のみで開始し、テスト後にマイクを元のオンに戻して状態を再読込しました。旧設定メニューの実機は未検証です。
