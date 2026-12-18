@@ -191,7 +191,9 @@ public sealed partial class MainWindow
         close.Click += (_, _) => CloseAssist();
 
         state.FontSize = 12;
-        state.MaxLines = 2;
+        state.MaxLines = 1;
+        state.TextWrapping = TextWrapping.NoWrap;
+        state.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => ToolTipService.SetToolTip(state, state.Text));
         state.TextTrimming = TextTrimming.CharacterEllipsis;
         var actions = titleBar;
         top.Children.Add(state);
@@ -239,6 +241,7 @@ public sealed partial class MainWindow
         bool promptOnly = false;
         Action? openPrompt = null;
         var promptButton = Add(quick, "プロンプト", () => openPrompt?.Invoke());
+        promptButton.MinWidth = 116;
         var promptLabel = TabIcon(promptButton, "prompt");
         var setup = AssistButton("詳細");
         ToolTipService.SetToolTip(setup, "モード詳細・接続・参考資料");
@@ -249,10 +252,18 @@ public sealed partial class MainWindow
         }
         setup.Click += (_, _) => Details(true);
         body.Children.Add(results);
-        var provider = Choice(quick, "質問候補のみ", "ローカル LLM", "Groq", "OpenAI", "OpenAI 互換");
-        provider.MinWidth = 128;
-        provider.Height = tabHeight;
-        provider.ItemTemplate = (DataTemplate)Root.Resources["AssistEngineItem"];
+        // ComboBox は開くと選択中の要素をポップアップへ移すため、自動幅のツールバーが再改行される。
+        DownwardSelector QuickChoice(string icon, string template, double width, params string[] values)
+        {
+            var selector = new DownwardSelector(new AssistIcon { Kind = icon })
+            {
+                OwnerWindow = this, Width = width, ButtonHeight = tabHeight,
+                ItemTemplate = (DataTemplate)Root.Resources[template], ItemsSource = values, SelectedIndex = 0
+            };
+            quick.Children.Add(selector);
+            return selector;
+        }
+        var provider = QuickChoice("engine", "AssistEngineItem", 156, "質問候補のみ", "ローカル LLM", "Groq", "OpenAI", "OpenAI 互換");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(provider, "推論方式");
         Add(settingsPanel, "既存ローカル LLM を事前に読み込む", async () =>
         {
@@ -277,19 +288,13 @@ public sealed partial class MainWindow
         }
         var modelButton = Add(quick, "モデル選択", OpenModels);
         TabIcon(modelButton, "engine");
-        modelButton.Visibility = Visibility.Collapsed;
-        bool choosingProvider = false;
-        provider.DropDownOpened += (_, _) => choosingProvider = true;
-        provider.DropDownClosed += (_, _) => choosingProvider = false;
+        ToolTipService.SetToolTip(modelButton, "ローカル LLM のモデルを選択・準備");
         var presetRow = Row(settingsPanel);
         const string generalPreset = "AI回答（資料なし）";
         string[] PresetNames() => lib.Presets.Keys.Prepend(generalPreset).Distinct().ToArray();
-        var presets = Choice(quick, PresetNames());
-        presets.Height = tabHeight;
-        presets.ItemTemplate = (DataTemplate)Root.Resources["AssistPresetItem"];
-        presets.MaxWidth = 210;
+        var presets = QuickChoice("preset", "AssistPresetItem", 202, PresetNames());
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(presets, "用途プリセット");
-        presets.Visibility = Visibility.Collapsed;
+        presets.IsEnabled = false;
         var modeDescription = Label("疑問文や依頼を端末内で検出します");
         modeDescription.FontSize = 12;
         settingsPanel.Children.Insert(0, modeDescription);
@@ -431,10 +436,9 @@ public sealed partial class MainWindow
         provider.SelectionChanged += (_, _) =>
         {
             Stop(); key.Password = ""; consent.IsChecked = false; model.Text = "";
-            presets.Visibility = grounded || promptOnly || selectedSet != null || provider.SelectedIndex == 0 ? Visibility.Collapsed : Visibility.Visible;
+            presets.IsEnabled = !grounded && !promptOnly && selectedSet == null && provider.SelectedIndex != 0;
             modeDescription.Text = provider.SelectedIndex == 0 ? "疑問文や依頼を端末内で検出します" : string.Join(" ・ ", Modes());
-            modelButton.Visibility = provider.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-            if (choosingProvider && provider.SelectedIndex == 1) DispatcherQueue.TryEnqueue(() => { if (!closing && AssistPane.Visibility == Visibility.Visible) OpenModels(); });
+            if (provider.IsOpen && provider.SelectedIndex == 1) DispatcherQueue.TryEnqueue(() => { if (!closing && AssistPane.Visibility == Visibility.Visible) OpenModels(); });
             Details(provider.SelectedIndex >= 2);
             url.Text = provider.SelectedIndex switch { 2 => "https://api.groq.com/openai/v1", 3 => "https://api.openai.com/v1", _ => "" };
         };
@@ -548,6 +552,7 @@ public sealed partial class MainWindow
         body.Children.Insert(body.Children.IndexOf(quick) + 1, docTools);
         var docMode = AssistButton("資料回答");
         docTools.Children.Add(docMode);
+        docMode.MinWidth = 176;
         var docLabel = TabIcon(docMode, "docs");
         void SetGrounded(bool value)
         {
@@ -555,7 +560,7 @@ public sealed partial class MainWindow
             grounded = value;
             docLabel.Text = (value ? "✓ " : "") + $"資料回答（{lib.Docs.Count(d => d.Enabled)}件）";
             if (value && provider.SelectedIndex == 0) provider.SelectedIndex = 1;
-            presets.Visibility = value || provider.SelectedIndex == 0 ? Visibility.Collapsed : Visibility.Visible;
+            presets.IsEnabled = !value && provider.SelectedIndex != 0;
             modeDescription.Text = value ? "資料回答 • 質問だけを検出し、参照する資料から回答します" : string.Join(" ・ ", Modes());
         }
         docMode.Click += (_, _) =>
@@ -761,7 +766,7 @@ public sealed partial class MainWindow
             }
             if (config.ToJsonString().Length > 30_000_000) { state.Text = "参照資料が多すぎます"; return; }
             if (!retain && cards.Count > 0) Restore(CurrentHistory());
-            string label = originalOnly ? $"{set!.Name} • 端末内" : dry ? "プレビュー" : remote ? model.Text + " • " + url.Text : (string)provider.SelectedItem;
+            string label = originalOnly ? $"{set!.Name} • 端末内" : dry ? "プレビュー" : remote ? model.Text + " • " + url.Text : provider.Text;
             if (general) label += " • AI回答（資料なし）";
             string practicePrompt = coaching ? practiceQuestion.Text : "";
             AssistWorker worker = null!;
@@ -980,8 +985,9 @@ public sealed partial class MainWindow
             qaLabel.Text = set == null ? "Q&A" : "セット変更";
             ToolTipService.SetToolTip(qaButton, "Q&A を登録・選択");
             provider.Visibility = !practice && set is { NeedsAI: false } ? Visibility.Collapsed : Visibility.Visible;
-            modelButton.Visibility = provider.SelectedIndex == 1 ? provider.Visibility : Visibility.Collapsed;
-            presets.Visibility = set == null && provider.SelectedIndex != 0 ? Visibility.Visible : Visibility.Collapsed;
+            modelButton.Visibility = provider.Visibility;
+            presets.Visibility = set == null ? Visibility.Visible : Visibility.Collapsed;
+            presets.IsEnabled = set == null && provider.SelectedIndex != 0;
             Details(false);
             Restore(CurrentHistory());
             manual.Text = "";
@@ -1008,7 +1014,8 @@ public sealed partial class MainWindow
             Stop();
             grounded = false; ListDocs();
             promptOnly = true;
-            docTools.Visibility = presets.Visibility = custom.Visibility = Visibility.Collapsed;
+            docTools.Visibility = custom.Visibility = Visibility.Collapsed;
+            presets.IsEnabled = false;
             promptLabel.Text = "プロンプト ✓";
             if (provider.SelectedIndex == 0) provider.SelectedIndex = 1;
             modeDescription.Text = "プロンプトモード • 入力したプロンプトだけを適用します";
@@ -1200,6 +1207,37 @@ public sealed partial class MainWindow
                         .Where(b => b.Visibility == Visibility.Visible).All(b => b.ActualHeight == AssistControlHeight);
                 report += $"\naligned={aligned}";
                 pass &= tabs && aligned;
+                // 開閉前・開閉中・選択後で、描画位置と入力対象がずれないことを確認する。
+                var controls = quick.Children.Concat(docTools.Children).Concat(actions.Children).Append(close)
+                    .OfType<FrameworkElement>().Where(c => c.Visibility == Visibility.Visible).ToArray();
+                Windows.Foundation.Rect[] Bounds() => controls.Select(c => c.TransformToVisual(Root)
+                    .TransformBounds(new Windows.Foundation.Rect(0, 0, c.ActualWidth, c.ActualHeight))).ToArray();
+                bool Hits()
+                {
+                    return controls.Where(c => c is Button || c is DownwardSelector).All(c =>
+                    {
+                        var center = c.TransformToVisual(Root).TransformPoint(new Windows.Foundation.Point(c.ActualWidth / 2, c.ActualHeight / 2));
+                        return Microsoft.UI.Xaml.Media.VisualTreeHelper.FindElementsInHostCoordinates(center, Root).Contains(c);
+                    });
+                }
+                var bounds = Bounds();
+                provider.SelectedIndex = 1;
+                await Task.Delay(160);
+                bool stable = bounds.SequenceEqual(Bounds()) && Hits();
+                foreach (var menu in new[] { provider, presets })
+                {
+                    menu.OpenForScreenshot();
+                    await Task.Delay(180);
+                    stable &= menu.IsOpen && bounds.SequenceEqual(Bounds());
+                    menu.CloseForScreenshot();
+                    await Task.Delay(120);
+                    stable &= bounds.SequenceEqual(Bounds()) && Hits();
+                }
+                provider.SelectedIndex = 0;
+                await Task.Delay(120);
+                stable &= bounds.SequenceEqual(Bounds());
+                report += $"\nstableControls={stable}";
+                pass &= stable;
                 bool docked = AssistToggle.IsChecked == true && AssistPane.ActualWidth > 200 && CaptionList.ActualWidth > 100
                     && AssistPane.XamlRoot == CaptionList.XamlRoot && AudioSelector.IsEnabled && RecordToggle.IsEnabled;
                 CaptionClick(CaptionButton, new RoutedEventArgs());
