@@ -1,5 +1,9 @@
 # Live Assist 実装・検証記録
 
+## Windows の音声ソースと開始ボタン
+
+--verify-windows-start で本体の「開始」を操作し、音声設定完了後の Windows 字幕への接続、停止、開始ボタンの再有効化を確認します。テスト機で AudioSourceMenuFlyoutSubItem、SystemAudioMenuFlyoutItem、MicrophoneMenuFlyoutItem を確認。PC 音声のみで開始し、テスト後にマイクを元のオンに戻して状態を再読込しました。旧設定メニューの実機は未検証です。
+
 ## 3分割表示
 
 --verify-live-assist --verify-assist-qa で本体にサンプルを表示します。左右と上下の DragDelta ハンドラーに変化量を渡し、左の回答と右上下のログの位置関係、幅と高さの変化、比率復元、回答文字の拡大を検証します。qa-response.png と qa-resized.png を比較できます。実マウスでの操作やカメラとの位置合わせは検証に含みません。
