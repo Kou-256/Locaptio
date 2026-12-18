@@ -55,6 +55,9 @@ with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Handler)
     qa = dict(Name="企業A", Items=[dict(Question="ベイズ最適化の効果", Answer="試行回数は30%減。"),
                                    dict(Question="趣味", Answer="無関連資料")])
     cfg = dict(config, Budget=0, QA=qa)
+    statement = dict(event, English="今日は研究の背景を説明します。")
+    ignored = run(sys.argv[1], tmp, dict(config, Modes=["回答"]), [statement])
+    assert ignored[-1]["Status"] == "対象外" and ignored[-1]["Usage"]["Requests"] == 0
     direct = run(sys.argv[1], tmp, cfg, [event])
     assert direct[-1]["Text"] == qa["Items"][0]["Answer"] and direct[-1]["Usage"]["Requests"] == 0
     qa["Optimize"] = True
