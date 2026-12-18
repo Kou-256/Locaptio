@@ -85,7 +85,7 @@ public sealed partial class MainWindow
         PlaybackPane.Padding = assist ? new Thickness(0, 9, 0, 6) : new Thickness(0);
         bool blocked = captionStop != null && assistInput == AssistInput.Mixed;
         SeparateButton.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
-        PlaybackTitle.Text = blocked ? "混合音声" : captionStop != null && assistInput == AssistInput.Microphone ? "マイクの文字起こし" : "相手の文字起こし";
+        PlaybackTitle.Text = captionStop != null && assistInput == AssistInput.Separate ? "相手の文字起こし • PC再生音" : blocked ? "混合音声" : captionStop != null && assistInput == AssistInput.Microphone ? "マイクの文字起こし" : "相手の文字起こし";
         if (blocked) OwnStatus.Text = "混合音声のため自動回答を保留中";
         else if (captionStop == null && ownLines.Count == 0) OwnStatus.Text = "PC内音声＋マイクで開始";
         ApplyAssistSplit();

@@ -257,7 +257,7 @@ public sealed partial class MainWindow : Window
         }
         ClosePlayback();
         if (captionWindow is not null) captionWindow.Playback = false;
-        if (root.Length == 0 && (!UseWindowsCaptionEngine || !TranscriptionOnly)) { StatusText.Text = "Settingsでモデル・推論環境のフォルダーを指定してください。"; ShowStatusDetails(pin: true); ((OverlappedPresenter)AppWindow.Presenter).Restore(); Activate(); return; }
+        if (root.Length == 0 && (!UseWindowsCaptionEngine || !TranscriptionOnly || AssistPane.Visibility == Visibility.Visible && settings.AudioInputKind == "mixed")) { StatusText.Text = "Settingsでモデル・推論環境のフォルダーを指定してください。"; ShowStatusDetails(pin: true); ((OverlappedPresenter)AppWindow.Presenter).Restore(); Activate(); return; }
         WindowsCaptionWarning.IsOpen = false; WindowsLanguageWarning.IsOpen = false; correctionChecked = false; captionStop = new(); transcriptClock.Start(); StartButton.IsEnabled = false; StopButton.IsEnabled = true;
         liveSummaryDismissed = false; SyncLiveSummaryPane(); PrepareAiInBackground();
         RenderCaptions();
@@ -278,10 +278,11 @@ public sealed partial class MainWindow : Window
             if (MissingTranslationPack(root) is { } missing) { StatusText.Text = missing; ShowStatusDetails(pin: true); return; }
             bool separate = assistInput == AssistInput.Separate;
             bool mixed = assistInput == AssistInput.Mixed;
-            if (separate) micTask = RunOwnSpeechAsync(micStop.Token);
+            bool windowsMic = separate && UseWindowsCaptionEngine;
+            if (separate) micTask = windowsMic ? RunWindowsMicrophoneAsync(micStop.Token) : RunOwnSpeechAsync(micStop.Token);
             SpeakerStatusText.Visibility = settings.SpeakerDiarization ? Visibility.Visible : Visibility.Collapsed;
             if (settings.SpeakerDiarization) StartSpeakerRecognition(token);
-            if (UseWindowsCaptionEngine)
+            if (UseWindowsCaptionEngine && !separate)
             {
                 WindowsMicrophoneNotice.IsOpen = false;
                 prepared?.Dispose(); prepared = null; preparedKey = ""; speech = translation = accurateSpeech = null; llm = null;
@@ -310,6 +311,7 @@ public sealed partial class MainWindow : Window
             }
             bool cpu = settings.CpuOnly || settings.InferenceDevice == "cpu" || Environment.GetCommandLineArgs().Contains("--cpu");
             string model = settings.FastTranscription && !settings.RealtimeCaptions && SpeechLanguage == "en" ? (File.Exists(Path.Combine(root, "models", "speech-base", "model.bin")) ? "base" : "small") : settings.SpeechModel;
+            if (windowsMic) model = AssistSpeechModel();
             await SpeechPreparation.EnsureAsync(root, model, route is { BuiltIn: true }, cpu ? "cpu" : settings.InferenceDevice, BeginPreparation(), token);
             var session = PrepareModels(japanese, model, cpu, route);
             await session.Ready.WaitAsync(token);
@@ -986,7 +988,7 @@ public sealed partial class MainWindow : Window
             SetTextIfChanged(BackendText, backend);
         }
         if (!settings.Diagnostics) return;
-        if (UseWindowsCaptionEngine) { SetTextIfChanged(MetricsText, "認識はWindows側で実行・連携間隔100ms（音声認識自体の遅延は測定不可）"); return; }
+        if (UseWindowsCaptionEngine && assistInput != AssistInput.Separate) { SetTextIfChanged(MetricsText, "認識はWindows側で実行・連携間隔100ms（音声認識自体の遅延は測定不可）"); return; }
         SetTextIfChanged(MetricsText, $"Audio: {pipeline?.BufferedAudioMs ?? 0}ms · dropped: {pipeline?.DroppedAudio ?? 0} · STT: {sttMs:F0}ms · Translate: {translationMs:F0}ms · 速報の遅延（最新音声から）: {totalMs:F0}ms\nEP: {translation?.AvailableProviders ?? "—"}");
     }
     private static void SetTextIfChanged(TextBlock block, string value) { if (block.Text != value) block.Text = value; }
@@ -1187,7 +1189,7 @@ public sealed partial class MainWindow : Window
             Toggle("本体のモードにWindows字幕の言語を自動で合わせる（次回Startから）", settings.AutoSwitchWindowsCaptionLanguage, v => settings.AutoSwitchWindowsCaptionLanguage = v);
             content.Children.Add(new TextBlock { Text = "英日翻訳では英語（米国）、日本語文字起こしでは日本語（日本）へWindows側の言語を切り替えます。初期値はON。Windowsの画面操作を自動化するため、言語選択画面が一時的に表示されます。言語ファイルの初回準備はWindows側で完了してください。Windows更新などで切り替えに失敗した場合は警告を表示します。画面を開かずに認識する場合はWhisper＋GPU/AMD NPUを選びます。", TextWrapping = TextWrapping.Wrap });
             content.Children.Add(new TextBlock { Text = "自動復旧は既定でON、待ち時間は3分です。無音だけでは再起動しません。Windows字幕と連携用プロセスを再起動し、ウィンドウを再表示します。再試行は60秒以上空け、10分で3回まで。PCの音量で判定するため、音楽などでも作動する場合はOFFにしてください。録音と保存済みの文章は保持します。", TextWrapping = TextWrapping.Wrap });
-            content.Children.Add(new TextBlock { Text = "Windows連携の入力はPC内音声、PC内音声＋マイクの2種類です。Startと入力切替時に、Windows側の「オーディオ ソース」（旧版は「設定」）でマイクのオン・オフを切り替えます。Live Assistの分離時はWindows側をPC音声のみにしてマイクはローカルWhisperで認識します。マイク単独・指定アプリ・指定機器はWhisperを明示的に選択したときに使えます。Windows連携からWhisperへ自動では切り替えません。認識デバイスはWindows側に従います。Windows更新などでマイクの状態を確認できない場合は、診断を表示して停止します。", TextWrapping = TextWrapping.Wrap });
+            content.Children.Add(new TextBlock { Text = "Windows連携の入力はPC内音声、PC内音声＋マイクの2種類です。Startと入力切替時に、Windows側の「オーディオ ソース」（旧版は「設定」）でマイクのオン・オフを切り替えます。Live Assistの分離時はWindows字幕をマイク専用にし、PC再生音をローカルWhisperで認識します。マイク単独・指定アプリ・指定機器はWhisperを明示的に選択したときに使えます。Windows連携からWhisperへ自動では切り替えません。認識デバイスはWindows側に従います。Windows更新などでマイクの状態を確認できない場合は、診断を表示して停止します。", TextWrapping = TextWrapping.Wrap });
             content.Children.Add(new TextBlock { Text = "音声認識に使うデバイス（Whisper／次回Startから）" });
             var device = new DownwardSelector { OwnerWindow = window, HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = new[] { "GPU自動（使えない場合はCPU）", "NVIDIA GPU（CUDA）", "AMD XDNA 2 NPU", "CPU" }, SelectedIndex = settings.CpuOnly || settings.InferenceDevice == "cpu" ? 3 : settings.InferenceDevice == "npu" ? 2 : settings.InferenceDevice == "cuda" ? 1 : 0 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(device, "音声認識デバイス");
@@ -1431,20 +1433,25 @@ public sealed partial class MainWindow : Window
         bool passed = false;
         try
         {
-            settings.SpeechEngine = "windows-live"; settings.AudioInputKind = "system"; settings.CaptionMode = "japanese"; ApplySettings();
+            bool split = Environment.GetCommandLineArgs().Contains("--with-assist") && Environment.GetCommandLineArgs().Contains("--verify-windows-start");
+            settings.SpeechEngine = "windows-live"; settings.AudioInputKind = split ? "mixed" : "system"; settings.CaptionMode = "japanese"; ApplySettings();
+            if (split) AssistClick(this, new RoutedEventArgs());
             if (Environment.GetCommandLineArgs().Contains("--verify-windows-start"))
             {
                 var peer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(StartButton);
                 ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer.GetPattern(
                     Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
                 await Task.Delay(350);
-                for (int i = 0; i < 350 && !windowsBridgeConnected && captionStop != null; i++) await Task.Delay(100);
+                bool Connected() => split
+                    ? assistInput == AssistInput.Separate && windowsMicConnected && pipeline != null && windowsSession == null
+                    : windowsBridgeConnected && windowsSession?.BridgeProcessId != null;
+                for (int i = 0; i < 600 && !Connected() && captionStop != null; i++) await Task.Delay(100);
                 await Task.Delay(800);
-                if (!windowsBridgeConnected || windowsSession?.BridgeProcessId == null || captionStop == null || !StopButton.IsEnabled)
+                if (!Connected() || captionStop == null || !StopButton.IsEnabled)
                     throw new Exception(StatusText.Text);
                 await StopAsync();
                 passed = StartButton.IsEnabled;
-                File.WriteAllText(Path.Combine(root, "artifacts", "windows-live-verification.txt"), $"PASS={passed}; Start button, Windows audio source setup, connected, stop and ready");
+                File.WriteAllText(Path.Combine(root, "artifacts", "windows-live-verification.txt"), $"PASS={passed}; separate={split}; Start button, Windows audio source setup, connected, stop and ready");
                 return;
             }
             CaptionClick(this, new RoutedEventArgs()); ((OverlappedPresenter)AppWindow.Presenter).Restore();

@@ -24,7 +24,7 @@ public sealed partial class MainWindow
         speakerSession = recognition;
         recognition.Status += text => DispatcherQueue.TryEnqueue(() => { if (!closing && ReferenceEquals(speakerSession, recognition)) SpeakerStatusText.Text = text; });
         recognition.Changed += () => DispatcherQueue.TryEnqueue(() => { if (!closing && ReferenceEquals(speakerSession, recognition)) RefreshSpeakerAssignments(); });
-        var input = assistInput == AssistInput.Separate ? new Locaptio.Core.Audio.AudioInputSelection() : SelectedAudio(); bool windows = UseWindowsCaptionEngine;
+        var input = assistInput == AssistInput.Separate ? new Locaptio.Core.Audio.AudioInputSelection() : SelectedAudio(); bool windows = UseWindowsCaptionEngine && assistInput != AssistInput.Separate;
         speakerWork = Task.Run(async () =>
         {
             // The first use downloads the small speaker model (CAMPPlus + Silero VAD, CPU only).

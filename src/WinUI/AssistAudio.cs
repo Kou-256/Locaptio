@@ -24,11 +24,12 @@ public sealed partial class MainWindow
             "microphone" => AssistInput.Microphone,
             _ => AssistInput.Playback
         };
+        ownSource = assistInput == AssistInput.Separate && UseWindowsCaptionEngine ? "マイク • Windows字幕" : "マイク • Whisper";
         ownOffset = ownLines.Keys.LastOrDefault();
         lastPlayback = "";
         OwnStatus.Text = assistInput switch
         {
-            AssistInput.Separate => "マイク用 Whisper を準備中…",
+            AssistInput.Separate => UseWindowsCaptionEngine ? "Windows字幕をマイク専用に設定中…" : "マイク用 Whisper を準備中…",
             AssistInput.Microphone => "マイクのみ • 自動回答なし",
             _ => "マイク停止中"
         };
@@ -50,12 +51,57 @@ public sealed partial class MainWindow
             while (ownLines.Count > 200) ownLines.Remove(ownLines.Keys.First());
             OwnText.Text = string.Join("\n", ownLines.Values.Reverse().Select(line => line.Text));
             SaveOwn.IsEnabled = ownLines.Count > 0;
-            OwnStatus.Text = assistPractice ? "面接練習 • 講評用" : "マイク • 回答対象外";
+            OwnStatus.Text = assistPractice ? "面接練習 • 講評用" : ownSource + " • 回答対象外";
         }
         else if (update.Final) lastPlayback = update.English;
         if (!update.Final || mine != assistPractice || assistTesting || assistWorker == null) return;
         assistWorker.Post(new(update.Id, update.Revision, update.English, true, update.SpeakerId, update.SpeakerConfidence,
             update.SourceLanguage, update.AiCorrected, update.SourceCorrected, time, false, false));
+    }
+
+    private string ownSource = "マイク";
+    private bool windowsMicConnected;
+
+    private string AssistSpeechModel() => new[] { "base", "small", "tiny", settings.SpeechModel }
+        .FirstOrDefault(m => File.Exists(Path.Combine(root, "models", "speech-" + m, "model.bin"))) ?? "base";
+
+    // Windows が出す文字列はすべて自分のログへ。PC 側の Pipeline には渡さない。
+    private async Task RunWindowsMicrophoneAsync(CancellationToken token)
+    {
+        try
+        {
+            using var live = new WindowsCaptionSession(AppContext.BaseDirectory, SpeechJapanese, root, "cpu", true,
+                autoRecovery: () => false, autoSwitchLanguage: settings.AutoSwitchWindowsCaptionLanguage,
+                includeMicrophone: true, language: SpeechLanguage, microphoneOnly: true);
+            live.ConnectionChanged += (connected, _) => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (token.IsCancellationRequested) return;
+                windowsMicConnected = connected;
+                OwnStatus.Text = connected ? "マイク • Windows字幕" : "マイク • Windows字幕の再接続待ち";
+            });
+            live.Caption += update => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!token.IsCancellationRequested)
+                    RouteAssistCaption(update with { English = Terms.Apply(update.English) }, microphone: true);
+            });
+            live.LanguageWarning += message => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (token.IsCancellationRequested) return;
+                WindowsLanguageWarning.Message = message;
+                WindowsLanguageWarning.IsOpen = message.Length > 0;
+            });
+            try { await live.RunAsync(token); }
+            finally { windowsMicConnected = false; }
+        }
+        catch (Exception) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            // 旧版など、システム音声を個別に外せない環境では混合字幕を採用しない。
+            Status("Windows字幕をマイク専用にできないためマイクもWhisperで認識します。" + ex.Message);
+            ownSource = "マイク • Whisper";
+            ownOffset = ownLines.Keys.LastOrDefault();
+            await RunOwnSpeechAsync(token);
+        }
     }
 
     private async Task RunOwnSpeechAsync(CancellationToken token)
@@ -64,8 +110,7 @@ public sealed partial class MainWindow
         {
             if (string.IsNullOrEmpty(root)) throw new InvalidOperationException("設定でモデルフォルダーを指定してください");
             var language = SpeechLanguage;
-            var model = new[] { "base", "small", "tiny", settings.SpeechModel }
-                .FirstOrDefault(m => File.Exists(Path.Combine(root, "models", "speech-" + m, "model.bin"))) ?? "base";
+            var model = AssistSpeechModel();
             await SpeechPreparation.EnsureAsync(root, model, false, "cpu", null, token);
             using var backend = new LocalBackend();
             await backend.StartAsync(root, "speech", true, token, false, language, model, device: "cpu", fast: true);
