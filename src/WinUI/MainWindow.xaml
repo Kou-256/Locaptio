@@ -181,6 +181,23 @@
    </Grid>
   </StackPanel>
   <Button x:Name="ResumeHistoryButton" Grid.Row="4" Content="最新へ" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,12" Click="ResumeHistoryClick" ToolTipService.ToolTip="最新の字幕へ移動し、自動スクロールを再開します。"/>
+  <Border x:Name="OwnPane" Grid.Row="4" Visibility="Collapsed" VerticalAlignment="Bottom" CornerRadius="8" Padding="12,8" BorderBrush="#858585" BorderThickness="1">
+   <Grid RowSpacing="5">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+    <Grid ColumnSpacing="12">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Button Grid.Column="2" x:Name="SaveOwn" Content="保存" IsEnabled="False" Padding="8,2" ToolTipService.ToolTip="自分の発話ログをテキスト保存"/>
+     <TextBlock Text="あなたの発話ログ" FontWeight="SemiBold" VerticalAlignment="Center"/>
+     <TextBlock x:Name="OwnStatus" Grid.Column="1" FontSize="12" Opacity=".8" TextWrapping="Wrap" VerticalAlignment="Center"/>
+    </Grid>
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+     <StackPanel>
+      <Button x:Name="SeparateButton" Visibility="Collapsed" Click="RestartSeparated" Content="音声を分けて文字起こしを再開"/>
+      <TextBlock x:Name="OwnText" IsTextSelectionEnabled="True" TextWrapping="Wrap" FontSize="16" Padding="0,0,14,0"/>
+     </StackPanel>
+    </ScrollViewer>
+   </Grid>
+  </Border>
   <Thumb x:Name="SummaryResizeGrip" Grid.Row="4" Visibility="Collapsed" HorizontalAlignment="Right" Width="8" Margin="0,24,344,24" DragDelta="SummaryResizeDrag" DragCompleted="SummaryResizeCompleted" Opacity=".55" ToolTipService.ToolTip="ドラッグで要約欄の幅を変更" AutomationProperties.Name="要約欄の幅を変更"/>
   <Grid Grid.Row="4" HorizontalAlignment="Right" x:Name="SupportArea">
    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>

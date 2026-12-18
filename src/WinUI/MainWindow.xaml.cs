@@ -200,7 +200,7 @@ public sealed partial class MainWindow : Window
         return IsRuntime(previous) ? previous : "";
     }
     private static bool IsRuntime(string path) => !string.IsNullOrEmpty(path) && File.Exists(Path.Combine(path, "inference", "worker.py"));
-    private string WindowsBackendDescription(TranslationRoute? route) => "Windowsライブキャプション連携（Windows側の認識結果）" + (route is { } r ? " · " + (r.BuiltIn ? "FuguMT速報翻訳" + (settings.UseLocalLlm ? " → Qwen文脈翻訳: ON" : " · 文脈LLM翻訳: OFF") : $"翻訳: {TranslationPacks.Name(r.Source)}→{TranslationPacks.Name(r.Target)}") : "") + (settings.CorrectTranscriptWithAi ? " · 文章AI補正: ON" : " · 文章AI補正: OFF");
+    private string WindowsBackendDescription(TranslationRoute? route) => "Windowsライブキャプション連携（Windows側の認識結果）" + (assistInput == AssistInput.Separate ? " · PCとマイクを分離" : "") + (route is { } r ? " · " + (r.BuiltIn ? "FuguMT速報翻訳" + (settings.UseLocalLlm ? " → Qwen文脈翻訳: ON" : " · 文脈LLM翻訳: OFF") : $"翻訳: {TranslationPacks.Name(r.Source)}→{TranslationPacks.Name(r.Target)}") : "") + (settings.CorrectTranscriptWithAi ? " · 文章AI補正: ON" : " · 文章AI補正: OFF");
     private void Status(string text) => DispatcherQueue.TryEnqueue(() => { CrashReport.Note(text); if (!closing) { if (text.StartsWith("Windowsライブキャプション接続済み")) windowsBridgeConnected = true; StatusText.Text = text; if (text.StartsWith("AI確認済み") || text.StartsWith("AI文脈補正を反映")) correctionChecked = true; } });
     private void WindowsConnectionChanged(bool connected, string message)
     {
@@ -255,6 +255,9 @@ public sealed partial class MainWindow : Window
     }
     private async Task RunCaptionsAsync(CancellationToken token)
     {
+        BeginAssistAudio();
+        using var micStop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        Task micTask = Task.CompletedTask;
         resetAssist?.Invoke();
         long sessionIdOffset = historyIds.LastOrDefault();
         try
@@ -262,6 +265,9 @@ public sealed partial class MainWindow : Window
             if (captionsForVerification is not null) { await captionsForVerification(token, sessionIdOffset); return; }
             bool japanese = SpeechJapanese; var route = Route is { } chosen ? TranslationPacks.Route(chosen.Source, chosen.Target, root) : null;
             if (MissingTranslationPack(root) is { } missing) { StatusText.Text = missing; ShowStatusDetails(pin: true); return; }
+            bool separate = assistInput == AssistInput.Separate;
+            bool mixed = assistInput == AssistInput.Mixed;
+            if (separate) micTask = RunOwnSpeechAsync(micStop.Token);
             SpeakerStatusText.Visibility = settings.SpeakerDiarization ? Visibility.Visible : Visibility.Collapsed;
             if (settings.SpeakerDiarization) StartSpeakerRecognition(token);
             if (UseWindowsCaptionEngine)
@@ -269,7 +275,7 @@ public sealed partial class MainWindow : Window
                 WindowsMicrophoneNotice.IsOpen = false;
                 prepared?.Dispose(); prepared = null; preparedKey = ""; speech = translation = accurateSpeech = null; llm = null;
                 windowsBridgeConnected = false;
-                using var live = new WindowsCaptionSession(AppContext.BaseDirectory, japanese, root, settings.InferenceDevice, settings.CpuOnly, LlmModelFile, Terms.TranslationGlossary(settings.TranslationGlossary), () => settings.AutoRestartWindowsCaptions, readSystemAudio: settings.AudioInputKind == "mixed" ? () => WindowsCaptionRecovery.ReadSystemAudio() || ReadDefaultMicrophoneLevel() : null, correctTranscript: settings.CorrectTranscriptWithAi, autoSwitchLanguage: settings.AutoSwitchWindowsCaptionLanguage, restartSeconds: () => settings.WindowsCaptionRestartSeconds, includeMicrophone: settings.AudioInputKind == "mixed", correctionGlossary: Terms.CorrectionHint(), route: route, language: SpeechLanguage);
+                using var live = new WindowsCaptionSession(AppContext.BaseDirectory, japanese, root, settings.InferenceDevice, settings.CpuOnly, LlmModelFile, Terms.TranslationGlossary(settings.TranslationGlossary), () => settings.AutoRestartWindowsCaptions, readSystemAudio: mixed ? () => WindowsCaptionRecovery.ReadSystemAudio() || ReadDefaultMicrophoneLevel() : null, correctTranscript: settings.CorrectTranscriptWithAi, autoSwitchLanguage: settings.AutoSwitchWindowsCaptionLanguage, restartSeconds: () => settings.WindowsCaptionRestartSeconds, includeMicrophone: mixed, correctionGlossary: Terms.CorrectionHint(), route: route, language: SpeechLanguage);
                 windowsSession = live;
                 live.OperationChanged += active => DispatcherQueue.TryEnqueue(() =>
                 {
@@ -305,7 +311,7 @@ public sealed partial class MainWindow : Window
             if (llm is not null) llm.CorrectionGlossary = Terms.CorrectionHint();
             ReadyLocalLlm? readyLlm = llm is not null && llmReady is not null ? new(llm, llmReady) : null;
             Status(settings.CorrectTranscriptWithAi ? "文脈AI補正はONです。準備後、確定した発話を補正します。" : "文脈AI補正はOFFです。設定でONにできます。");
-            pipeline = new(speech, translation, route is null, route is { BuiltIn: true } && settings.UseLocalLlm ? readyLlm : null, SelectedAudio(), settings.FastTranscription, settings.CorrectTranscriptWithAi ? readyLlm : null, accurateSpeech is null ? null : new ReadySpeechBackend(accurateSpeech, session.AccuracyReady), translationGlossary: Terms.TranslationGlossary(settings.TranslationGlossary), sourceLanguage: SpeechLanguage); pipeline.Status += Status; pipeline.Caption += update => DispatcherQueue.TryEnqueue(() => { if (!token.IsCancellationRequested) UpdateCaption(update with { Id = update.Id + sessionIdOffset }); });
+            pipeline = new(speech, translation, route is null, route is { BuiltIn: true } && settings.UseLocalLlm ? readyLlm : null, separate ? new AudioInputSelection() : SelectedAudio(), settings.FastTranscription, settings.CorrectTranscriptWithAi ? readyLlm : null, accurateSpeech is null ? null : new ReadySpeechBackend(accurateSpeech, session.AccuracyReady), translationGlossary: Terms.TranslationGlossary(settings.TranslationGlossary), sourceLanguage: SpeechLanguage); pipeline.Status += Status; pipeline.Caption += update => DispatcherQueue.TryEnqueue(() => { if (!token.IsCancellationRequested) UpdateCaption(update with { Id = update.Id + sessionIdOffset }); });
             if (speakerSession is { } speaker) { pipeline.AudioFrameCaptured += speaker.Submit; speakerPipeline = pipeline; }
             StatusText.Text = (japanese ? "日本語" : "英語") + "音声を待っています…" + (route is { } shown ? $"（{TranslationPacks.Name(shown.Target)}に翻訳）" : ""); await Task.Run(() => pipeline.RunAsync(token), token);
         }
@@ -320,6 +326,9 @@ public sealed partial class MainWindow : Window
                 PreparationPanel.Visibility = Visibility.Collapsed;
                 SetTextIfChanged(PreparationText, "モデル準備を中止しました。");
             }
+            await micStop.CancelAsync();
+            await micTask;
+            if (assistInput is AssistInput.Separate or AssistInput.Microphone) OwnStatus.Text = "停止中";
             await StopSpeakerRecognitionAsync();
             transcriptClock.Stop();
             windowsSession = null; WindowsOperationText.Visibility = Visibility.Collapsed;
@@ -328,7 +337,7 @@ public sealed partial class MainWindow : Window
             WindowsCaptionWarning.IsOpen = false; windowsBridgeConnected = false;
             speech = null; accurateSpeech = null; translation = null; pipeline = null; llm = null; llmReady = null;
             captionWindow?.Update([]);
-            captionStop?.Dispose(); captionStop = null; StartButton.IsEnabled = true; StopButton.IsEnabled = recordingStop is not null;
+            captionStop?.Dispose(); captionStop = null; ArrangeSupportPanes(); StartButton.IsEnabled = true; StopButton.IsEnabled = recordingStop is not null;
             SyncLiveSummaryPane();
         }
     }
@@ -424,7 +433,7 @@ public sealed partial class MainWindow : Window
         ? stopWindowsCaptionsForVerification()
         : Environment.GetCommandLineArgs().Any(a => a.StartsWith("--verify")) ? Task.CompletedTask
         : WindowsCaptionWindow.CloseCurrentAsync(CancellationToken.None);
-    private void UpdateCaption(CaptionUpdate update)
+    private void UpdateCaption(CaptionUpdate update, bool speakerRefresh = false)
     {
         if (update.Started < clearedAt || captionStop?.IsCancellationRequested != false || closing) return;
         // Remember the recognizer's own wording, then apply the user's registered spellings.
@@ -445,9 +454,7 @@ public sealed partial class MainWindow : Window
         }
         transcript.Update(update); SaveButton.IsEnabled = transcript.Count > 0 && !saving; sessionDirty = true;
         if (captions.TryGetValue(update.Id, out var old) && update.Revision < old.Revision) return;
-        if (!assistTesting && update.Final && assistWorker is { } assist)
-            assist.Post(new(update.Id, update.Revision, update.English, true, update.SpeakerId, update.SpeakerConfidence,
-                update.SourceLanguage, update.AiCorrected, update.SourceCorrected, DateTime.Now.ToString("HH:mm:ss"), false, false));
+        if (!speakerRefresh) RouteAssistCaption(update);
         UpdateHistory(update);
         if (string.IsNullOrWhiteSpace(update.English)) captions.Remove(update.Id); else captions[update.Id] = update;
         while (captions.Count > settings.CaptionRows) captions.Remove(captions.Keys.First()); sttMs = update.SttMs;
@@ -483,7 +490,7 @@ public sealed partial class MainWindow : Window
         {
             var match = speakerSession.Timeline.Find(row.Caption);
             if (match.Observed && match.Id != row.Caption.SpeakerId)
-                UpdateCaption(row.Caption with { SpeakerId = match.Id, SpeakerConfidence = match.Confidence });
+                UpdateCaption(row.Caption with { SpeakerId = match.Id, SpeakerConfidence = match.Confidence }, speakerRefresh: true);
         }
     }
     private static T? Descendant<T>(DependencyObject parent) where T : DependencyObject
@@ -670,6 +677,7 @@ public sealed partial class MainWindow : Window
         transcriptClock.Reset(captionStop is { IsCancellationRequested: false });
         textSelection = null; releasedSelectionText = ""; draggingText = false; selectionScrollTimer.Stop();
         resetAssist?.Invoke();
+        ownLines.Clear(); SaveOwn.IsEnabled = false; OwnText.Text = lastPlayback = "";
         clearedAt = Stopwatch.GetTimestamp(); captions.Clear(); transcript.Clear(); selectedRowUpdates.Clear(); ClearTranscriptTools();
         followTimer.Stop(); followPasses = 0; history.Clear(); historyIds.Clear(); followLatest = true; ResumeHistoryButton.Visibility = Visibility.Collapsed;
         RenderCaptions(); SaveButton.IsEnabled = false;
@@ -897,10 +905,13 @@ public sealed partial class MainWindow : Window
         string recordingFolder = Path.GetDirectoryName(recordingPath) ?? settings.RecordingSaveDirectory;
         try
         {
-            if (windowsSession is { } existing && settings.SpeechEngine == "windows-live" && WindowsCaptionInputPolicy.Supported(choice.Selection))
+            if (windowsSession is { } existing && assistInput != AssistInput.Separate && AssistPane.Visibility != Visibility.Visible && settings.SpeechEngine == "windows-live" && WindowsCaptionInputPolicy.Supported(choice.Selection))
             {
                 int? originalBridge = existing.BridgeProcessId; int languageChecks = existing.LanguageChecks;
                 if (recording) await StopRecordingAsync();
+                // 切替前後の確定字幕を混同しないよう、混合を経たセッションは再開始まで除外。
+                assistInput = AssistInput.Mixed;
+                lastPlayback = "";
                 await existing.SetMicrophoneAsync(choice.Selection.Kind == "mixed");
                 settings.AudioInputKind = choice.Selection.Kind; settings.AudioDeviceId = "";
                 settings.AudioProcessId = 0; settings.AudioProcessStarted = 0; settings.Save();
@@ -959,7 +970,8 @@ public sealed partial class MainWindow : Window
             if (accurateSpeech is not null) backend += " · 高精度更新: " + accurateSpeech.Model + " / " + accurateSpeech.Backend;
             backend += settings.CorrectTranscriptWithAi ? " · AI補正: ON" : " · AI補正: OFF";
             if (llm is not null) backend += " · ローカルAI: " + (llmReady?.IsFaulted == true ? "準備失敗" : llm.Backend);
-            if (settings.AudioInputKind == "mixed") backend += " · PC＋マイク同時入力（Whisper）";
+            if (assistInput == AssistInput.Separate) backend += " · PCとマイクを分離";
+            else if (settings.AudioInputKind == "mixed") backend += " · PC＋マイク同時入力（Whisper）";
             SetTextIfChanged(BackendText, backend);
         }
         if (!settings.Diagnostics) return;

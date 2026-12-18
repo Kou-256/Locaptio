@@ -106,7 +106,7 @@ public sealed partial class MainWindow
         void Stop()
         {
             if (activeSelection?.Tag is true) activeSelection.Visibility = Visibility.Visible;
-            assistWorker?.Dispose(); assistWorker = null; assistTesting = false; resetAssist = null; state.Text = "停止中";
+            assistWorker?.Dispose(); assistWorker = null; assistPractice = false; assistTesting = false; resetAssist = null; state.Text = "停止中";
         }
         stopAssist = Stop;
         var titleBar = Row(top);
@@ -481,7 +481,7 @@ public sealed partial class MainWindow
                     return;
                 }
                 card.Children.Clear();
-                string speaker = e.SpeakerId > 0 ? $"話者 {e.SpeakerId} ({e.SpeakerConfidence:P0})" : "話者不明";
+                string speaker = e.Manual ? "手動" : e.SpeakerId > 0 ? $"PC音声 • 話者 {e.SpeakerId} ({e.SpeakerConfidence:P0})" : "相手 • PC音声";
                 var source = Label($"{e.Time}   {speaker}   {string.Join(" / ", modes)}\n{e.English}");
                 if (coaching) source.Text = $"{e.Time}   面接練習\n質問　{practicePrompt}\n回答　{e.English}";
                 source.FontSize = 12;
@@ -532,6 +532,7 @@ public sealed partial class MainWindow
                 catch { Show(r with { Text = "ローカルLLMの準備・入力長を確認してください", Status = "エラー" }); }
                 finally { assistLocal.Release(); }
             }), msg => DispatcherQueue.TryEnqueue(() => { if (assistWorker == worker) state.Text = msg; }));
+            assistPractice = coaching;
             assistTesting = test; assistWorker = worker; worker.Start();
             resetAssist = test ? Stop : () => { try { Start(); } catch { Stop(); } };
             state.Text = label + " • 確定発話を待機中";
@@ -553,7 +554,7 @@ public sealed partial class MainWindow
         Add(actions, "停止", Stop);
         actions.Children.Add(setup);
         actions.Children.Add(close);
-        var manual = Box(body, "手動入力（空欄で直近の確定発話を使用）");
+        var manual = Box(body, "手動入力（空欄で直近のPC音声を使用）");
         var tools = Row(body);
         var archive = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
         void SelectSet(AssistSet? set, bool interview = false)
@@ -642,7 +643,7 @@ public sealed partial class MainWindow
         Add(practiceRow, "Q&Aに戻る", () => SelectSet(selectedSet));
         Add(tools, "手動実行", () =>
         {
-            var text = string.IsNullOrWhiteSpace(manual.Text) ? history.LastOrDefault(h => h.Caption.Final)?.Caption.English : manual.Text;
+            var text = string.IsNullOrWhiteSpace(manual.Text) ? (practice ? "" : lastPlayback) : manual.Text;
             if (string.IsNullOrWhiteSpace(text)) { state.Text = "発話または入力が必要です"; return; }
             if (assistTesting) return;
             if (assistWorker == null) Start();
@@ -651,6 +652,7 @@ public sealed partial class MainWindow
         Add(settingsPanel, "接続テスト", () => { if (provider.SelectedIndex >= 2) Start(true); else state.Text = "API を選択してください"; });
         string LogText() => string.Join("\n\n", results.Children.OfType<StackPanel>()
             .Select(c => string.Join("\n", c.Children.OfType<TextBlock>().Take(3).Select(t => t.Text))));
+        SaveOwn.Click += (_, _) => _ = ExportAsync(".txt", string.Join("\n", ownLines.Values.Select(line => line.Text)));
         Add(tools, "履歴保存", () => _ = ExportAsync(".txt", LogText()));
         string sessions = Path.Combine(Path.GetDirectoryName(file)!, "assist-sessions");
         body.Children.Add(archive);
@@ -765,8 +767,19 @@ public sealed partial class MainWindow
                     await CaptureElementAsync(Root, Path.Combine(root, "artifacts", "qa-list.png"));
                     await Press("選択");
                     Start();
+                    assistInput = AssistInput.Mixed;
+                    ArrangeSupportPanes();
+                    RouteAssistCaption(sample with { Id = 5, English = "研究の目的について教えてください。", Final = true });
+                    pass &= SeparateButton.Visibility == Visibility.Visible;
+                    assistInput = AssistInput.Separate;
+                    ArrangeSupportPanes();
+                    RouteAssistCaption(sample with { Id = 6, English = "研究の目的について教えてください。", Final = true }, true);
+                    RouteAssistCaption(sample with { Id = 6, Revision = 2, English = "次に、研究の背景を説明します。", Final = true }, true);
                     UpdateCaption(sample with { Id = 7, English = "研究の目的について教えてください。", Final = true });
                     for (int i = 0; i < 100 && !cards.ContainsKey(7); i++) await Task.Delay(30);
+                    bool separated = !cards.ContainsKey(5) && !cards.ContainsKey(6) && SaveOwn.IsEnabled && OwnPane.ActualHeight > 0 && ownLines.Count == 1 && OwnText.Text.Contains("研究の背景") && !OwnText.Text.Contains("研究の目的");
+                    pass &= separated;
+                    report += $"\nseparated={separated}";
                     bool exact = cards[7].Children.OfType<TextBlock>().ElementAt(1).Text == qa.Items[0].Answer;
                     await Task.Delay(300);
                     await CaptureElementAsync(Root, Path.Combine(root, "artifacts", "qa-response.png"));
@@ -791,10 +804,11 @@ public sealed partial class MainWindow
                         report += $"\noptimized={optimized}";
                         SelectSet(qa, true);
                         Start();
-                        UpdateCaption(sample with { Id = 9, English = "私は試行回数を削減したいです。", Final = true });
+                        UpdateCaption(sample with { Id = 10, English = "研究の目的について教えてください。", Final = true });
+                        RouteAssistCaption(sample with { Id = 9, English = "私は試行回数を削減したいです。", Final = true }, true);
                         for (int i = 0; i < 1200 && !cards.ContainsKey(9); i++) await Task.Delay(100);
                         var feedback = cards[9].Children.OfType<TextBlock>().ElementAt(1).Text;
-                        pass &= feedback.Length > 10 && !feedback.Contains("入力長");
+                        pass &= !cards.ContainsKey(10) && feedback.Length > 10 && !feedback.Contains("入力長");
                         report += $"\npractice={feedback}";
                     }
                     SelectSet(null);

@@ -86,9 +86,17 @@ public sealed partial class MainWindow
         SummaryResizeGrip.Visibility = summary && !stack ? Visibility.Visible : Visibility.Collapsed;
         double reserved = (assist ? assistWidth + 10 : 0) + (summary && !stack ? SummaryPane.Width + (assist ? 8 : 10) : 0);
         SummaryResizeGrip.Margin = new Thickness(0, 24, Math.Max(0, reserved - 8), 24);
-        EmptyState.Margin = new Thickness(0, 0, assist ? reserved : 0, 0);
-        CaptionList.Margin = Header.Margin = new Thickness(0, 0, reserved, 0);
-        ResumeHistoryButton.Margin = new Thickness(0, 0, 24 + reserved, 12);
+        bool blocked = captionStop != null && assistInput == AssistInput.Mixed;
+        bool showOwn = assist && (blocked || ownLines.Count > 0 || captionStop != null && assistInput is AssistInput.Separate or AssistInput.Microphone);
+        SeparateButton.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
+        if (blocked) OwnStatus.Text = "混合音声のため自動回答を保留中";
+        OwnPane.Visibility = showOwn ? Visibility.Visible : Visibility.Collapsed;
+        OwnPane.Margin = Header.Margin = new Thickness(0, 0, reserved, 0);
+        OwnPane.Height = Math.Clamp(SupportArea.ActualHeight * .38, 96, 250);
+        double bottom = showOwn ? OwnPane.Height + 8 : 0;
+        EmptyState.Margin = new Thickness(0, 0, assist ? reserved : 0, bottom);
+        CaptionList.Margin = new Thickness(0, 0, reserved, bottom);
+        ResumeHistoryButton.Margin = new Thickness(0, 0, 24 + reserved, 12 + bottom);
     }
     private void ClearSummary()
     {
