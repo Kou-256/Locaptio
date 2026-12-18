@@ -7,7 +7,7 @@ namespace Locaptio.WinUI;
 
 public sealed partial class MainWindow
 {
-    // 話者推定ではなく、認識前の入力経路を信頼する。混合済み字幕は回答に使わない。
+    // Windows 連携では PC とマイクを同じ字幕として処理する。Whisper 選択時のみ別経路。
     private enum AssistInput { Playback, Microphone, Mixed, Separate }
     private AssistInput assistInput;
     private bool assistPractice;
@@ -19,17 +19,17 @@ public sealed partial class MainWindow
     {
         assistInput = settings.AudioInputKind switch
         {
-            "mixed" when AssistPane.Visibility == Visibility.Visible => AssistInput.Separate,
+            "mixed" when !UseWindowsCaptionEngine && AssistPane.Visibility == Visibility.Visible => AssistInput.Separate,
             "mixed" => AssistInput.Mixed,
             "microphone" => AssistInput.Microphone,
             _ => AssistInput.Playback
         };
-        ownSource = assistInput == AssistInput.Separate && UseWindowsCaptionEngine ? "マイク • Windows字幕" : "マイク • Whisper";
+        ownSource = "マイク • Whisper";
         ownOffset = ownLines.Keys.LastOrDefault();
         lastPlayback = "";
         OwnStatus.Text = assistInput switch
         {
-            AssistInput.Separate => UseWindowsCaptionEngine ? "Windows字幕をマイク専用に設定中…" : "マイク用 Whisper を準備中…",
+            AssistInput.Separate => "マイク用 Whisper を準備中…",
             AssistInput.Microphone => "マイクのみ • 自動回答なし",
             _ => "マイク停止中"
         };
@@ -38,7 +38,7 @@ public sealed partial class MainWindow
 
     private void RouteAssistCaption(CaptionUpdate update, bool microphone = false)
     {
-        if (assistInput == AssistInput.Mixed || update.Started < clearedAt || closing) return;
+        if (update.Started < clearedAt || closing) return;
         bool mine = microphone || assistInput == AssistInput.Microphone;
         string time = DateTime.Now.ToString("HH:mm:ss");
         if (mine)
@@ -54,55 +54,16 @@ public sealed partial class MainWindow
             OwnStatus.Text = assistPractice ? "面接練習 • 講評用" : ownSource + " • 回答対象外";
         }
         else if (update.Final) lastPlayback = update.English;
-        if (!update.Final || mine != assistPractice || assistTesting || assistWorker == null) return;
+        if (!update.Final || (assistInput != AssistInput.Mixed && mine != assistPractice) || assistTesting || assistWorker == null) return;
         assistWorker.Post(new(update.Id, update.Revision, update.English, true, update.SpeakerId, update.SpeakerConfidence,
             update.SourceLanguage, update.AiCorrected, update.SourceCorrected, time, false, false));
     }
 
     private string ownSource = "マイク";
-    private bool windowsMicConnected;
+
 
     private string AssistSpeechModel() => new[] { "base", "small", "tiny", settings.SpeechModel }
         .FirstOrDefault(m => File.Exists(Path.Combine(root, "models", "speech-" + m, "model.bin"))) ?? "base";
-
-    // Windows が出す文字列はすべて自分のログへ。PC 側の Pipeline には渡さない。
-    private async Task RunWindowsMicrophoneAsync(CancellationToken token)
-    {
-        try
-        {
-            using var live = new WindowsCaptionSession(AppContext.BaseDirectory, SpeechJapanese, root, "cpu", true,
-                autoRecovery: () => false, autoSwitchLanguage: settings.AutoSwitchWindowsCaptionLanguage,
-                includeMicrophone: true, language: SpeechLanguage, microphoneOnly: true);
-            live.ConnectionChanged += (connected, _) => DispatcherQueue.TryEnqueue(() =>
-            {
-                if (token.IsCancellationRequested) return;
-                windowsMicConnected = connected;
-                OwnStatus.Text = connected ? "マイク • Windows字幕" : "マイク • Windows字幕の再接続待ち";
-            });
-            live.Caption += update => DispatcherQueue.TryEnqueue(() =>
-            {
-                if (!token.IsCancellationRequested)
-                    RouteAssistCaption(update with { English = Terms.Apply(update.English) }, microphone: true);
-            });
-            live.LanguageWarning += message => DispatcherQueue.TryEnqueue(() =>
-            {
-                if (token.IsCancellationRequested) return;
-                WindowsLanguageWarning.Message = message;
-                WindowsLanguageWarning.IsOpen = message.Length > 0;
-            });
-            try { await live.RunAsync(token); }
-            finally { windowsMicConnected = false; }
-        }
-        catch (Exception) when (token.IsCancellationRequested) { }
-        catch (Exception ex)
-        {
-            // 旧版など、システム音声を個別に外せない環境では混合字幕を採用しない。
-            Status("Windows字幕をマイク専用にできないためマイクもWhisperで認識します。" + ex.Message);
-            ownSource = "マイク • Whisper";
-            ownOffset = ownLines.Keys.LastOrDefault();
-            await RunOwnSpeechAsync(token);
-        }
-    }
 
     private async Task RunOwnSpeechAsync(CancellationToken token)
     {
@@ -131,16 +92,4 @@ public sealed partial class MainWindow
         catch (Exception ex) { OwnStatus.Text = "マイク認識停止 • " + ex.Message; }
     }
 
-    private async void RestartSeparated(object sender, RoutedEventArgs args)
-    {
-        if (assistInput != AssistInput.Mixed || captionStop == null || inputChanging) return;
-        SeparateButton.IsEnabled = false;
-        try
-        {
-            await StopAsync();
-            if (!closing && AssistPane.Visibility == Visibility.Visible) await StartAsync();
-        }
-        catch (Exception ex) { Status(ex.Message); }
-        finally { SeparateButton.IsEnabled = true; }
-    }
 }

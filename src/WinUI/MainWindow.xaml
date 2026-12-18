@@ -228,7 +228,6 @@
     </Grid>
     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
      <StackPanel>
-      <Button x:Name="SeparateButton" Visibility="Collapsed" Click="RestartSeparated" Content="音声を分けて文字起こしを再開"/>
       <TextBlock x:Name="OwnText" IsTextSelectionEnabled="True" TextWrapping="Wrap" FontSize="16" Padding="0,0,14,0"/>
      </StackPanel>
     </ScrollViewer>

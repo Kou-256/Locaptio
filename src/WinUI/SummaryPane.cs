@@ -80,14 +80,17 @@ public sealed partial class MainWindow
         Header.Margin = CaptionList.Margin = new Thickness(0, 0, assist ? 0 : reserved, 0);
         ResumeHistoryButton.Margin = new Thickness(0, 0, 24 + (assist ? 0 : reserved), 12);
         EmptyState.Visibility = !assist && history.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        OwnPane.Visibility = PlaybackTitle.Visibility = AnswerGrip.Visibility = LogGrip.Visibility = AssistPane.Visibility;
+        PlaybackTitle.Visibility = AnswerGrip.Visibility = AssistPane.Visibility;
+        OwnPane.Visibility = LogGrip.Visibility = assist && !UseWindowsCaptionEngine && assistInput is AssistInput.Separate or AssistInput.Microphone
+            ? Visibility.Visible : Visibility.Collapsed;
         PlaybackPane.BorderThickness = new Thickness(assist ? 1 : 0);
         PlaybackPane.Padding = assist ? new Thickness(0, 9, 0, 6) : new Thickness(0);
-        bool blocked = captionStop != null && assistInput == AssistInput.Mixed;
-        SeparateButton.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
-        PlaybackTitle.Text = captionStop != null && assistInput == AssistInput.Separate ? "相手の文字起こし • PC再生音" : blocked ? "混合音声" : captionStop != null && assistInput == AssistInput.Microphone ? "マイクの文字起こし" : "相手の文字起こし";
-        if (blocked) OwnStatus.Text = "混合音声のため自動回答を保留中";
-        else if (captionStop == null && ownLines.Count == 0) OwnStatus.Text = "PC内音声＋マイクで開始";
+        PlaybackTitle.Text = assistInput switch
+        {
+            AssistInput.Mixed => "会話の文字起こし • PC音声＋マイク",
+            AssistInput.Microphone => "マイクの文字起こし",
+            _ => "PC音声の文字起こし"
+        };
         ApplyAssistSplit();
     }
 

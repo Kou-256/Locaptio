@@ -36,7 +36,7 @@ public sealed class AssistIcon : Grid
         get => kind;
         set
         {
-            if (value is not ("qa" or "prompt" or "engine" or "preset")) return;
+            if (value is not ("qa" or "prompt" or "engine" or "preset" or "docs")) return;
             kind = value;
             if (!paths.TryGetValue(value, out var data))
             {

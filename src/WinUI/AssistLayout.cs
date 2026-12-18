@@ -17,7 +17,7 @@ public sealed partial class MainWindow
     {
         bool active = AssistPane.Visibility == Visibility.Visible;
         double left = active ? SplitShare(settings.AssistAnswerShare, AssistWorkspace.ActualWidth - AnswerGrip.Width, 300, 228) : 0;
-        double upper = active ? SplitShare(settings.AssistPlaybackShare, AssistWorkspace.ActualHeight - LogGrip.Height, 88, 98) : 1;
+        double upper = active && OwnPane.Visibility == Visibility.Visible ? SplitShare(settings.AssistPlaybackShare, AssistWorkspace.ActualHeight - LogGrip.Height, 88, 98) : 1;
         AssistWorkspace.ColumnDefinitions[0].Width = new GridLength(left, GridUnitType.Star);
         AssistWorkspace.ColumnDefinitions[2].Width = new GridLength(1 - left, GridUnitType.Star);
         AssistLogs.RowDefinitions[0].Height = new GridLength(upper, GridUnitType.Star);

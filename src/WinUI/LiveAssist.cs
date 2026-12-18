@@ -10,6 +10,7 @@ namespace Locaptio.WinUI;
 
 public sealed partial class MainWindow
 {
+    private Window? assistPopup;
     private bool assistTesting;
     private Action? stopAssist;
     private Action? resumeAssist;
@@ -21,6 +22,7 @@ public sealed partial class MainWindow
 
     private void CloseAssist()
     {
+        assistPopup?.Close();
         stopAssist?.Invoke();
         AssistToggle.IsChecked = false;
         AssistPane.Visibility = Visibility.Collapsed;
@@ -101,6 +103,33 @@ public sealed partial class MainWindow
         {
             var box = new ComboBox { ItemsSource = values, SelectedIndex = 0 };
             panel.Children.Add(box); return box;
+        }
+        var floatingQuestion = Label("");
+        floatingQuestion.Opacity = .8;
+        var floatingAnswer = Label("質問を待っています");
+        floatingAnswer.FontSize = Math.Clamp(settings.AssistAnswerSize, 16, 48);
+        floatingAnswer.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        var popupBody = new StackPanel { Padding = new Thickness(18), Spacing = 10 };
+        popupBody.Children.Add(floatingQuestion);
+        popupBody.Children.Add(floatingAnswer);
+        var popupScroll = Scroll(popupBody);
+        long? floatingId = null;
+        void ResetPopup()
+        {
+            floatingId = null;
+            floatingQuestion.Text = "";
+            floatingAnswer.Text = "質問を待っています";
+        }
+        void TogglePopup()
+        {
+            if (assistPopup != null) { assistPopup.Close(); return; }
+            var popup = new Window { Title = "Locaptio • Live Assist", Content = popupScroll };
+            assistPopup = popup;
+            popup.Closed += (_, _) => { popup.Content = null; assistPopup = null; };
+            var presenter = (Microsoft.UI.Windowing.OverlappedPresenter)popup.AppWindow.Presenter;
+            presenter.IsAlwaysOnTop = true;
+            popup.AppWindow.Resize(new Windows.Graphics.SizeInt32(640, 340));
+            popup.Activate();
         }
         Action<bool>? compactAnswer = null;
         StackPanel? activeSelection = null;
@@ -333,10 +362,11 @@ public sealed partial class MainWindow
         });
         var consent = new CheckBox { Content = "発話・履歴・関連資料の API 送信が許可されています" };
         settingsPanel.Children.Add(consent);
+        bool grounded = false;
         provider.SelectionChanged += (_, _) =>
         {
             Stop(); key.Password = ""; consent.IsChecked = false; model.Text = "";
-            presets.Visibility = promptOnly || selectedSet != null || provider.SelectedIndex == 0 ? Visibility.Collapsed : Visibility.Visible;
+            presets.Visibility = grounded || promptOnly || selectedSet != null || provider.SelectedIndex == 0 ? Visibility.Collapsed : Visibility.Visible;
             modeDescription.Text = provider.SelectedIndex == 0 ? "疑問文や依頼を端末内で検出します" : string.Join(" ・ ", Modes());
             Details(provider.SelectedIndex >= 2);
             url.Text = provider.SelectedIndex switch { 2 => "https://api.groq.com/openai/v1", 3 => "https://api.openai.com/v1", _ => "" };
@@ -347,6 +377,29 @@ public sealed partial class MainWindow
         settingsPanel.Children.Add(preview);
         preview.Click += (_, _) => Stop();
         var options = Box(settingsPanel, "詳細設定 • 単価は100万トークン当たり、Budget は月間上限（0で無効）", lib.Options, 260);
+        var cards = new Dictionary<long, StackPanel>();
+        var pinned = new HashSet<long>();
+        long manualId = 0;
+        var docTools = new ToolbarPanel();
+        body.Children.Insert(body.Children.IndexOf(quick) + 1, docTools);
+        var docMode = new Button { Content = "資料回答" };
+        docTools.Children.Add(docMode);
+        var docLabel = TabIcon(docMode, "docs");
+        void SetGrounded(bool value)
+        {
+            Stop();
+            grounded = value;
+            docLabel.Text = (value ? "✓ " : "") + $"資料回答（{lib.Docs.Count(d => d.Enabled)}件）";
+            if (value && provider.SelectedIndex == 0) provider.SelectedIndex = 1;
+            presets.Visibility = value || provider.SelectedIndex == 0 ? Visibility.Collapsed : Visibility.Visible;
+            modeDescription.Text = value ? "資料回答 • 質問だけを検出し、参照する資料から回答します" : string.Join(" ・ ", Modes());
+        }
+        docMode.Click += (_, _) =>
+        {
+            SetGrounded(!grounded);
+            if (grounded && !lib.Docs.Any(d => d.Enabled)) { state.Text = "「資料を追加」で PDF・Word・テキストを選択してください"; return; }
+            try { Start(); } catch { state.Text = "詳細設定を確認してください"; }
+        };
         var filter = Box(settingsPanel, "参考資料を検索 • 有効な資料はプロファイルをまたいで検索対象になります");
         var docs = Choice(settingsPanel);
         docs.MaxWidth = 500;
@@ -355,10 +408,42 @@ public sealed partial class MainWindow
         var content = Box(settingsPanel, "本文 • ローカルに平文保存", "", 200);
         var enabled = new CheckBox { Content = "参照する", IsChecked = true };
         settingsPanel.Children.Add(enabled);
-        void ListDocs() => docs.ItemsSource = lib.Docs.Where(d => (d.Profile + d.Name + d.Text).Contains(filter.Text, StringComparison.OrdinalIgnoreCase))
+        void ListDocs()
+        {
+            docLabel.Text = (grounded ? "✓ " : "") + $"資料回答（{lib.Docs.Count(d => d.Enabled)}件）";
+            docs.ItemsSource = lib.Docs.Where(d => (d.Profile + d.Name + d.Text).Contains(filter.Text, StringComparison.OrdinalIgnoreCase))
             .Select(d => (d.Enabled ? "✓ " : "– ") + d.Profile + " / " + d.Name).ToArray();
+        }
         AssistDoc? Selected() => lib.Docs.Where(d => (d.Profile + d.Name + d.Text).Contains(filter.Text, StringComparison.OrdinalIgnoreCase)).ElementAtOrDefault(docs.SelectedIndex);
         ListDocs();
+        var importDocs = Add(docTools, "資料を追加", async () =>
+        {
+            try
+            {
+                var picker = new FileOpenPicker(AppWindow.Id);
+                foreach (var ext in ".pdf .docx .txt .md".Split(' ')) picker.FileTypeFilter.Add(ext);
+                var items = await picker.PickMultipleFilesAsync();
+                if (items == null || items.Count == 0) return;
+                var paths = items.Select(item => item.Path).ToArray();
+                state.Text = "資料を読み込み中…";
+                var added = await Task.Run(() => paths.Select(path => new AssistDoc("面接", Path.GetFileName(path), AssistLibrary.Extract(path), true)).ToArray());
+                if (closing || selectedSet != null || promptOnly) return;
+                Stop();
+                foreach (var doc in added)
+                {
+                    lib.Docs.RemoveAll(d => d.Profile == doc.Profile && d.Name == doc.Name);
+                    lib.Docs.Add(doc);
+                }
+                Save(); ListDocs();
+                SetGrounded(true);
+                if (provider.SelectedIndex >= 2) { consent.IsChecked = false; Details(true); state.Text = "追加した資料の送信先と許可を確認して適用してください"; }
+                else Start();
+            }
+            catch { state.Text = "資料を追加できません。画像PDF・文字コード・サイズや保存先を確認してください"; }
+        });
+        importDocs.Height = tabHeight;
+        ToolTipService.SetToolTip(importDocs, "PDF・Word（.docx）・テキストを複数選択。端末に平文保存し、面接の同名資料を更新します");
+        Add(docTools, "資料を管理", () => { Details(true); DispatcherQueue.TryEnqueue(() => filter.StartBringIntoView()); }).Height = tabHeight;
         filter.TextChanged += (_, _) => ListDocs();
         docs.SelectionChanged += (_, _) =>
         {
@@ -413,15 +498,15 @@ public sealed partial class MainWindow
             }
             catch { state.Text = "プリセットを読み込めません"; }
         });
-        var cards = new Dictionary<long, StackPanel>();
-        var pinned = new HashSet<long>();
-        long manualId = 0;
         void Start(bool test = false, bool retain = false)
         {
             Stop();
             if (manager.Visibility == Visibility.Visible) { state.Text = "セットを選択するか、一覧に戻ってください"; return; }
             if (promptOnly && !test && (provider.SelectedIndex == 0 || string.IsNullOrWhiteSpace(promptText.Text)))
             { state.Text = "AI とプロンプトを選んでください"; return; }
+            bool useDocs = grounded && !test && selectedSet == null && !promptOnly;
+            if (useDocs && !lib.Docs.Any(d => d.Enabled)) { state.Text = "資料を追加するか「参照する」をオンにしてください"; return; }
+            if (useDocs && provider.SelectedIndex == 0) { state.Text = "資料回答にはローカル LLM または API を選択してください"; return; }
             var set = test ? null : selectedSet;
             bool coaching = practice && set != null;
             if (coaching && provider.SelectedIndex == 0) { state.Text = "面接練習にはローカル LLM または API を選択してください"; return; }
@@ -449,7 +534,16 @@ public sealed partial class MainWindow
             if (!originalOnly && (!File.Exists(file) || lib.Options != options.Text || lib.Custom != custom.Text))
             { lib.Options = options.Text; lib.Custom = custom.Text; Save(); }
             var instruction = promptOnly ? promptText.Text : custom.Text;
-            var modes = promptOnly ? new[] { "プロンプト" } : set != null ? new[] { coaching ? "AI面接" : "Q&A", set.Name } : provider.SelectedIndex == 0 ? new[] { "質問" } : Modes();
+            if (useDocs)
+            {
+                config["Grounded"] = true;
+                config["Trigger"] = "question";
+                config["History"] = 1;
+                limit = Math.Min(limit, 256);
+                config["Tokens"] = limit;
+                instruction = "";
+            }
+            var modes = useDocs ? new[] { "回答" } : promptOnly ? new[] { "プロンプト" } : set != null ? new[] { coaching ? "AI面接" : "Q&A", set.Name } : provider.SelectedIndex == 0 ? new[] { "質問" } : Modes();
             config["Version"] = 1; config["Modes"] = JsonSerializer.SerializeToNode(modes);
             config["Custom"] = (modes.Contains("回答") ? $"回答は{duration.SelectedItem}の{format.SelectedItem}。" : "")
                 + (modes.Contains("用語") ? $"用語は{level.SelectedItem}。" : "")
@@ -476,7 +570,7 @@ public sealed partial class MainWindow
                 if (originalOnly) config["Model"] = "";
             }
             if (config.ToJsonString().Length > 30_000_000) { state.Text = "参照資料が多すぎます"; return; }
-            if (!retain) { pinned.Clear(); cards.Clear(); results.Children.Clear(); }
+            if (!retain) { ResetPopup(); pinned.Clear(); cards.Clear(); results.Children.Clear(); }
             string label = originalOnly ? $"{set!.Name} • 端末内" : dry ? "プレビュー" : remote ? model.Text + " • " + url.Text : (string)provider.SelectedItem;
             string practicePrompt = coaching ? practiceQuestion.Text : "";
             AssistWorker worker = null!;
@@ -486,9 +580,18 @@ public sealed partial class MainWindow
                 var e = r.Event;
                 if (r.Status == "対象外")
                 {
+                    if (floatingId == e.Id) ResetPopup();
                     if (cards.Remove(e.Id, out var stale)) { pinned.Remove(e.Id); results.Children.Remove(stale); }
                     if (e.Manual) state.Text = "一致する登録質問がありません";
                     return;
+                }
+                if (useDocs && r.Status == "推論中") return;
+                if (!cards.ContainsKey(e.Id) || floatingId == e.Id)
+                {
+                    if (floatingId != e.Id) popupScroll.ChangeView(null, 0, null, true);
+                    floatingId = e.Id;
+                    floatingQuestion.Text = e.English;
+                    floatingAnswer.Text = r.Text;
                 }
                 if (!cards.TryGetValue(e.Id, out var card))
                 {
@@ -503,7 +606,7 @@ public sealed partial class MainWindow
                     return;
                 }
                 card.Children.Clear();
-                string speaker = e.Manual ? "手動" : e.SpeakerId > 0 ? $"PC音声 • 話者 {e.SpeakerId} ({e.SpeakerConfidence:P0})" : "相手 • PC音声";
+                string speaker = e.Manual ? "手動" : assistInput == AssistInput.Mixed ? "会話" : e.SpeakerId > 0 ? $"PC音声 • 話者 {e.SpeakerId} ({e.SpeakerConfidence:P0})" : "相手 • PC音声";
                 var source = Label($"{e.Time}   {speaker}   {string.Join(" / ", modes)}\n{e.English}");
                 if (coaching) source.Text = $"{e.Time}   面接練習\n質問　{practicePrompt}\n回答　{e.English}";
                 source.FontSize = 12;
@@ -516,7 +619,14 @@ public sealed partial class MainWindow
                 var timing = Label($"{r.Model}   {r.Status}   {r.Ms} ms" + (r.First > 0 ? $"   初回 {r.First} ms" : ""));
                 timing.FontSize = 12; timing.Opacity = .8;
                 card.Children.Add(timing);
-                if (r.Status is "生成中" or "推論中") return;
+                if (r.Status is "生成中" or "推論中" or "資料を検索済み") return;
+                if (useDocs && r.Status == "完了" && !string.IsNullOrEmpty(r.Evidence))
+                {
+                    var evidence = Label(r.Evidence);
+                    evidence.FontSize = 13;
+                    evidence.Opacity = .8;
+                    card.Children.Add(evidence);
+                }
                 var row = Row(card);
                 Add(row, "コピー", () => { var data = new DataPackage(); data.SetText(r.Text); Clipboard.SetContent(data); });
                 Add(row, "再生成", () =>
@@ -531,7 +641,7 @@ public sealed partial class MainWindow
                     results.Children.Insert(pinned.Contains(e.Id) ? 0 : pinned.Count, card);
                     Show(r);
                 });
-                Add(row, "削除", () => { pinned.Remove(e.Id); cards.Remove(e.Id); results.Children.Remove(card); });
+                Add(row, "削除", () => { if (floatingId == e.Id) ResetPopup(); pinned.Remove(e.Id); cards.Remove(e.Id); results.Children.Remove(card); });
                 Add(row, "入力・根拠", () => card.Children.Add(Label(r.Preview)));
                 if (test) StopTest();
                 void StopTest() { worker.Dispose(); assistWorker = null; resetAssist = null; assistTesting = false; state.Text += " • テスト終了"; }
@@ -540,25 +650,38 @@ public sealed partial class MainWindow
             {
                 if (assistWorker != worker) return;
                 if (r.Status != "local") { Show(r); return; }
-                if (!await assistLocal.WaitAsync(0)) { state.Text = "ローカル推論中のため発話をスキップ"; return; }
+                var pending = useDocs ? cards.GetValueOrDefault(r.Event.Id)?.Children.ElementAtOrDefault(1) : null;
+                bool Obsolete() => assistWorker != worker || (useDocs && pending != cards.GetValueOrDefault(r.Event.Id)?.Children.ElementAtOrDefault(1));
+                await assistLocal.WaitAsync();
+                if (Obsolete()) { assistLocal.Release(); return; }
                 try
                 {
                     state.Text = "ローカル推論中";
                     var timer = Stopwatch.StartNew();
                     var llm = await SummaryLlmAsync(CancellationToken.None);
                     if (assistWorker != worker) return;
+                    if (Obsolete()) return;
                     var response = await llm.AssistAsync(r.Text, r.Preview, limit);
+                    if (Obsolete()) return;
                     toolLlmUsed = Stopwatch.GetTimestamp();
                     worker.Post(r.Event with { Feedback = response.Text, English = "" });
                     Show(r with { Text = string.IsNullOrEmpty(r.Original) ? response.Text : r.Original + "\n\n" + response.Text, Ms = timer.ElapsedMilliseconds, Status = "完了" });
                 }
-                catch { Show(r with { Text = "ローカルLLMの準備・入力長を確認してください", Status = "エラー" }); }
+                catch { if (!Obsolete()) Show(r with { Text = "ローカルLLMの準備・入力長を確認してください", Status = "エラー" }); }
                 finally { assistLocal.Release(); }
             }), msg => DispatcherQueue.TryEnqueue(() => { if (assistWorker == worker) state.Text = msg; }));
             assistPractice = coaching;
             assistTesting = test; assistWorker = worker; worker.Start();
             resetAssist = test ? Stop : () => { try { Start(); } catch { Stop(); } };
-            state.Text = label + " • 確定発話を待機中";
+            state.Text = label + (useDocs ? " • 資料回答 • 質問を待機中" : " • 確定発話を待機中");
+            if (useDocs && provider.SelectedIndex == 1 && !dry) _ = WarmAsync();
+            async Task WarmAsync()
+            {
+                if (!await assistLocal.WaitAsync(0)) return;
+                try { await SummaryLlmAsync(CancellationToken.None); }
+                catch { if (assistWorker == worker) state.Text = "ローカル LLM の準備に失敗しました"; }
+                finally { assistLocal.Release(); }
+            }
             Details(false);
             if (set != null && !coaching && captionStop != null)
             {
@@ -588,9 +711,11 @@ public sealed partial class MainWindow
         };
         Add(actions, "停止", Stop);
         actions.Children.Add(setup);
+        ToolTipService.SetToolTip(Add(actions, "回答を小窓に", TogglePopup), "最前面に表示 • タイトルバーをドラッグして移動、枠でサイズ変更");
         void Zoom(double step)
         {
             settings.AssistAnswerSize = Math.Clamp(settings.AssistAnswerSize + step, 16, 48);
+            floatingAnswer.FontSize = settings.AssistAnswerSize;
             foreach (var card in cards.Values)
                 if (card.Children.Count > 1 && card.Children[1] is TextBlock text) text.FontSize = settings.AssistAnswerSize;
             if (!isolated) settings.Save();
@@ -598,13 +723,15 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(Add(actions, "A−", () => Zoom(-2)), "回答の文字を小さくする");
         ToolTipService.SetToolTip(Add(actions, "A＋", () => Zoom(2)), "回答の文字を大きくする");
         actions.Children.Add(close);
-        var manual = Box(body, "手動入力（空欄で直近のPC音声を使用）");
+        var manual = Box(body, "手動入力（空欄で直近の発話を使用）");
         var tools = Row(body);
         var archive = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
         void SelectSet(AssistSet? set, bool interview = false)
         {
             Stop();
             selectedSet = set;
+            grounded = false; ListDocs();
+            docTools.Visibility = set == null ? Visibility.Visible : Visibility.Collapsed;
             practice = interview && set != null;
             practiceIndex = 0;
             practiceRow.Visibility = practiceQuestion.Visibility = practice ? Visibility.Visible : Visibility.Collapsed;
@@ -636,7 +763,9 @@ public sealed partial class MainWindow
         openPrompt = () =>
         {
             Stop();
+            grounded = false; ListDocs();
             promptOnly = !promptOnly;
+            docTools.Visibility = promptOnly ? Visibility.Collapsed : Visibility.Visible;
             promptLabel.Text = promptOnly ? "通常に戻る" : "プロンプト";
             if (promptOnly && provider.SelectedIndex == 0) provider.SelectedIndex = 1;
             presets.Visibility = promptOnly || provider.SelectedIndex == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -655,6 +784,7 @@ public sealed partial class MainWindow
             Stop();
             Details(false);
             archive.Visibility = Visibility.Collapsed;
+            docTools.Visibility = Visibility.Collapsed;
             manager.Visibility = Visibility.Visible;
             quick.Visibility = selection.Visibility = manual.Visibility = tools.Visibility = results.Visibility = Visibility.Collapsed;
             setup.IsEnabled = apply.IsEnabled = false;
@@ -735,11 +865,17 @@ public sealed partial class MainWindow
         applyPreset = () => { try { Start(); } catch { Stop(); } };
         resumeAssist = () =>
         {
+            if (grounded && provider.SelectedIndex == 1 && assistWorker == null && !verify) { try { Start(); } catch { state.Text = "資料回答の設定を確認してください"; } }
             if (!practice && !promptOnly && manager.Visibility != Visibility.Visible && (provider.SelectedIndex == 0 || selectedSet is { NeedsAI: false }) && !verify)
             {
                 try { Start(); } catch { state.Text = "設定を確認し、開始・適用を押してください"; }
             }
         };
+        if (!isolated && lib.Docs.Any(d => d.Enabled))
+        {
+            SetGrounded(true);
+            try { Start(); } catch { state.Text = "資料回答の設定を確認してください"; }
+        }
         AssistPane.Child = host;
         OpenAssist();
         if (verify) _ = VerifyAsync();
@@ -760,7 +896,13 @@ public sealed partial class MainWindow
                 for (int i = 0; i < 200 && cards.Count == 0; i++) await Task.Delay(20);
                 var answer = cards[1].Children.OfType<TextBlock>().ElementAt(1).Text;
                 pass = interim && answer.Contains("なぜ") && answer.Contains("利点");
-                report = $"PASS={pass} interim={interim} elapsed={timer.ElapsedMilliseconds}ms {answer}";
+                timer.Stop();
+                TogglePopup();
+                await Task.Delay(150);
+                bool popupOk = assistPopup != null && floatingAnswer.Text == answer && ((Microsoft.UI.Windowing.OverlappedPresenter)assistPopup.AppWindow.Presenter).IsAlwaysOnTop;
+                TogglePopup();
+                pass &= popupOk;
+                report = $"popup={popupOk} PASS={pass} interim={interim} elapsed={timer.ElapsedMilliseconds}ms {answer}";
                 await Task.Delay(300);
                 await CaptureElementAsync(Root, Path.Combine(root, "artifacts", "assist-inline.png"));
                 bool tabs = qaButton.ActualHeight == tabHeight && promptButton.ActualHeight == tabHeight && provider.ActualHeight == tabHeight
@@ -821,20 +963,24 @@ public sealed partial class MainWindow
                     assistInput = AssistInput.Mixed;
                     ArrangeSupportPanes();
                     RouteAssistCaption(sample with { Id = 5, English = "研究の目的について教えてください。", Final = true });
-                    pass &= SeparateButton.Visibility == Visibility.Visible;
+                    for (int i = 0; i < 100 && !cards.ContainsKey(5); i++) await Task.Delay(30);
+                    bool mixed = cards.ContainsKey(5) && OwnPane.Visibility == Visibility.Collapsed;
+                    pass &= mixed;
+                    report += $"\nmixed={mixed}";
+                    Start();
                     assistInput = AssistInput.Separate;
                     ArrangeSupportPanes();
                     RouteAssistCaption(sample with { Id = 6, English = "研究の目的について教えてください。", Final = true }, true);
                     RouteAssistCaption(sample with { Id = 6, Revision = 2, English = "次に、研究の背景を説明します。", Final = true }, true);
                     UpdateCaption(sample with { Id = 7, English = "研究の目的について教えてください。", Final = true });
                     for (int i = 0; i < 100 && !cards.ContainsKey(7); i++) await Task.Delay(30);
-                    bool separated = !cards.ContainsKey(5) && !cards.ContainsKey(6) && SaveOwn.IsEnabled && OwnPane.ActualHeight > 0 && ownLines.Count == 1 && OwnText.Text.Contains("研究の背景") && !OwnText.Text.Contains("研究の目的");
+                    bool separated = !cards.ContainsKey(6) && SaveOwn.IsEnabled && ownLines.Count == 1 && OwnText.Text.Contains("研究の背景") && !OwnText.Text.Contains("研究の目的");
                     pass &= separated;
                     report += $"\nseparated={separated}";
                     bool exact = cards[7].Children.OfType<TextBlock>().ElementAt(1).Text == qa.Items[0].Answer;
                     await Task.Delay(300);
                     await CaptureElementAsync(Root, Path.Combine(root, "artifacts", "qa-response.png"));
-                    double answerWidth = AssistPane.ActualWidth, logHeight = OwnPane.ActualHeight;
+                    double answerWidth = AssistPane.ActualWidth;
                     var oldShares = (settings.AssistAnswerShare, settings.AssistPlaybackShare);
                     AssistResizeDrag(AnswerGrip, new Microsoft.UI.Xaml.Controls.Primitives.DragDeltaEventArgs(-80, 0));
                     AssistResizeDrag(LogGrip, new Microsoft.UI.Xaml.Controls.Primitives.DragDeltaEventArgs(0, -36));
@@ -842,13 +988,13 @@ public sealed partial class MainWindow
                     Zoom(2);
                     bool zoomed = cards[7].Children.OfType<TextBlock>().ElementAt(1).FontSize == settings.AssistAnswerSize;
                     Zoom(-2);
-                    bool resized = zoomed && AssistPane.ActualWidth < answerWidth - 10 && OwnPane.ActualHeight > logHeight + 10
-                        && AssistPane.ActualOffset.X < AssistLogs.ActualOffset.X && PlaybackPane.ActualOffset.Y < OwnPane.ActualOffset.Y;
+                    bool resized = zoomed && AssistPane.ActualWidth < answerWidth - 10
+                        && AssistPane.ActualOffset.X < AssistLogs.ActualOffset.X;
                     await CaptureElementAsync(Root, Path.Combine(root, "artifacts", "qa-resized.png"));
                     (settings.AssistAnswerShare, settings.AssistPlaybackShare) = oldShares;
                     ApplyAssistSplit();
                     await Task.Delay(150);
-                    resized &= Math.Abs(AssistPane.ActualWidth - answerWidth) <= 1 && Math.Abs(OwnPane.ActualHeight - logHeight) <= 1;
+                    resized &= Math.Abs(AssistPane.ActualWidth - answerWidth) <= 1;
                     pass &= resized;
                     report += $"\nresized={resized}";
                     UpdateCaption(sample with { Id = 7, Revision = 2, English = "好きな映画は何ですか", Final = true });
@@ -884,13 +1030,15 @@ public sealed partial class MainWindow
                 if (Environment.GetCommandLineArgs().Contains("--verify-assist-local"))
                 {
                     provider.SelectedIndex = 1;
-                    presets.SelectedItem = "面接練習";
+                    assistInput = AssistInput.Mixed;
+                    SetGrounded(true);
                     lib.Docs.Add(new("研究", "概要", "ベイズ最適化を採用し、試行回数を30%削減しました。", true));
                     Start(); timer.Restart();
+                    UpdateCaption(sample with { Id = 11, English = "あらかじめご了承ください。ビデオは常時オフでご参加ください。", Final = true });
                     UpdateCaption(sample with { Id = 2, English = "ベイズ最適化を採用した効果を教えてください。", Final = true });
-                    for (int i = 0; i < 1200 && !cards.ContainsKey(2); i++) await Task.Delay(100);
+                    for (int i = 0; i < 1200 && (!cards.ContainsKey(2) || cards[2].Children.Count == 3); i++) await Task.Delay(100);
                     var text = cards[2].Children.OfType<TextBlock>().ElementAt(1).Text;
-                    pass &= text.Contains("30");
+                    pass &= !cards.ContainsKey(11) && text.Contains("30") && !text.Contains("計算コスト") && cards[2].Children.OfType<TextBlock>().Any(t => t.Text.StartsWith("参考 • 研究/概要"));
                     report += $"\nlocal={pass} elapsed={timer.ElapsedMilliseconds}ms {text}";
                 }
             }
