@@ -14,7 +14,7 @@ func completeRequest(text string, history []Event) string {
 	if len(history) == 0 || !continuation.MatchString(strings.TrimSpace(text)) {
 		return text
 	}
-	prev := strings.TrimSpace(history[len(history)-1].English)
+	prev := cleanInterviewText(history[len(history)-1].English)
 	if len([]rune(prev)) > 100 || completed.MatchString(prev) || isQuestion(prev) || announcement.MatchString(prev) {
 		return text
 	}
@@ -23,14 +23,33 @@ func completeRequest(text string, history []Event) string {
 func recent(history []Event) []string {
 	lines := []string{}
 	for _, h := range history {
-		lines = append(lines, clip(h.English, 100))
+		if line := cleanInterviewText(h.English); line != "" && !announcement.MatchString(line) {
+			lines = append(lines, clip(line, 100))
+		}
 	}
 	return lines
 }
 func ambiguous(text string) bool {
-	text = strings.TrimSpace(text)
+	text = cleanInterviewText(text)
 	if announcement.MatchString(text) || len([]rune(norm(text))) < 3 {
 		return false
 	}
 	return followUp.MatchString(text) || !completed.MatchString(text)
 }
+
+// 字幕の冒頭に通信確認が連結されても後続の面接質問は残す。
+var audioLead = regexp.MustCompile(`^[\s　、,。！!？?]*(?:(?:あ+|えーと|もしもし|はい)[、,\s　]*)?(?:(?:私の|こちらの)?(?:声|音声|マイク)(?:の方)?(?:は|が)?[、,\s　]*)?聞こえ(?:てい|て)?ます(?:でしょう)?か[\\、,。！!？?\s　]*`)
+var interviewRequest = regexp.MustCompile(`(?:お聞かせ|お話し?|ご説明|ご紹介|お答え|おしえて|聞かせて|教えて|述べて|挙げて|説明して|話して)(?:を)?(?:ください(?:ますか)?|下さい|いただきたい(?:です)?|いただければ(?:と思います|幸いです)?|頂ければと思います|もらえればと思います|願います|ほしい(?:です)?|いただけると(?:嬉しいです|助かります|思います)|お願いします)[ね。、！!？?]*$`)
+var interviewTopic = regexp.MustCompile(`(?:経験|取り組み|役割|苦労したこと|工夫した点|自己紹介|志望理由|志望動機|自己PR|自己ＰＲ|ガクチカ|研究内容|研究概要|研究テーマ|強み|弱み|きっかけ|エピソード)(?:を|について|についても|の方を)?(?:簡単に|詳しく|具体的に|一つ|ひとつ)?(?:お願い(?:します|いたします)|聞きたいです|伺いたいです|お聞きしたいです|伺えればと思います)[。！!？?]*$`)
+var reverseAsk = regexp.MustCompile(`(?:逆質問|(?:何か|なにか|最後に|弊社に|当社に|こちらに|私に|ご)?(?:ご質問|質問|聞いておきたいこと|聞きたいこと|確認したいこと|気になる点)(?:は|が|などは|等は|など|とか|って)?(?:何か|なにか)?(?:あります|ございます|あるでしょう|ありますでしょう|ございますでしょう|ありません|ございません)か)[。！!？?]*$`)
+
+func isReverseQuestion(text string) bool {
+	return reverseAsk.MatchString(compactJapanese.Replace(strings.TrimSpace(text)))
+}
+
+func cleanInterviewText(text string) string {
+	text = strings.TrimSpace(text)
+	return strings.TrimSpace(audioLead.ReplaceAllString(text, ""))
+}
+
+var splitEnding = regexp.MustCompile(`^(?:ください|下さい|いただけますか|か[。？?]?$|せてください|聞かせください|お願いします)`)

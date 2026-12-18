@@ -196,3 +196,26 @@ func TestContextRequest(t *testing.T) {
 		t.Fatal("context gate")
 	}
 }
+
+func TestInterviewTurns(t *testing.T) {
+	const team = "ではあなたが、今までチームで取り組んできた経験をお聞かせください。"
+	for _, lead := range []string{"あ聞こえてますか\\\n", "聞こえますか？", "あ、聞こえていますか。", "あ聞こえてますか、"} {
+		q := questions(lead + team)
+		if len(q) != 1 || q[0] != team {
+			t.Errorf("unexpected %q", q)
+		}
+	}
+	for _, line := range []string{"あ聞こえてますか", "音声聞こえていますか？", "しばらくお待ちください。"} {
+		if isQuestion(line) || ambiguous(line) {
+			t.Errorf("noise %s", line)
+		}
+	}
+	for _, line := range []string{"チームでの役割をお聞かせ下さい", "研究についてお話しいただければと思います。", "志望理由について具体的にお願いいたします。", "ガクチカを一つお願いします。", "志望動機について伺えればと思います。", "最後に、何かご質問はございますでしょうか"} {
+		if !isQuestion(line) {
+			t.Errorf("miss %s", line)
+		}
+	}
+	if !isReverseQuestion("最後に何か質問はありますか？") || isReverseQuestion("研究の経験はありますか？") {
+		t.Fatal("reverse")
+	}
+}

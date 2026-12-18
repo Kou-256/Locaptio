@@ -78,6 +78,15 @@ with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Handler)
     answers = [r for r in sequence if r["Status"] == "local"]
     assert answers[0]["Event"]["English"] == "あなたの研究内容を教えてください。"
     assert "その研究" in answers[1]["Preview"] and "ベイズ" in answers[1]["Preview"]
+    team = dict(event, Id=33, English="あ聞こえてますか\\\nではあなたが、今までチームで取り組んできた経験をお聞かせください。")
+    closing = dict(event, Id=34, English="最後に何か質問はありますか？")
+    for turns in ([team], [dict(team, Id=31, English="チームで取り組んだ経験をお聞かせ"), dict(team, English="ください。")]):
+        output = run(sys.argv[1], tmp, focused, turns)
+        assert output[-1]["Status"] == "local" and "一般知識" in output[-1]["Text"]
+        assert "チーム" in output[-1]["Event"]["English"] and "聞こえ" not in output[-1]["Event"]["English"]
+    for cfg_reverse in [focused, general]:
+        output = run(sys.argv[1], tmp, cfg_reverse, [closing])
+        assert "逆質問" in output[-1]["Text"] and "根拠不足" not in output[-1]["Text"]
     direct = run(sys.argv[1], tmp, cfg, [event])
     assert direct[-1]["Text"] == qa["Items"][0]["Answer"] and direct[-1]["Usage"]["Requests"] == 0
     qa["Optimize"] = True
