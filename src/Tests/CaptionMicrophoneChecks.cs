@@ -7,7 +7,9 @@ internal static class CaptionMicrophoneChecks
     private sealed class Ui(bool? enabled, bool apply = true) : ICaptionMicrophoneUi
     {
         public bool? Enabled { get; private set; } = enabled;
-        public int Toggles, Closed, Opened;
+        public bool? SystemAudioEnabled { get; set; }
+        public int Toggles, Closed, Opened, SystemChanges;
+        public void EnableSystemAudio() { SystemChanges++; SystemAudioEnabled = true; }
         public void Open() { Opened++; }
         public void Toggle() { Toggles++; if (!apply) throw new InvalidOperationException("UIA toggle failed"); Enabled = !Enabled; }
         public void Close() => Closed++;
@@ -20,6 +22,11 @@ internal static class CaptionMicrophoneChecks
         Check(ui.Enabled == true && ui.Toggles == 1 && ui.Opened == 2, "Mixed input toggled a configured mic back off");
         CaptionMicrophonePolicy.Synchronize(ui, false); CaptionMicrophonePolicy.Synchronize(ui, false);
         Check(ui.Enabled == false && ui.Toggles == 2 && ui.Closed == 4, "PC-only did not disable mic idempotently");
+        var modern = new Ui(true) { SystemAudioEnabled = false };
+        CaptionMicrophonePolicy.Synchronize(modern, false);
+        CaptionMicrophonePolicy.Synchronize(modern, false);
+        Check(modern.SystemChanges == 1 && modern.SystemAudioEnabled == true && modern.Toggles == 1 && modern.Enabled == false, "Audio sources did not switch from microphone only to playback only");
+        Check(ui.SystemChanges == 0, "Legacy settings must not assume a system audio toggle");
         var unknown = new Ui(null);
         try { CaptionMicrophonePolicy.Synchronize(unknown, true); throw new Exception("Unknown state accepted"); } catch (InvalidOperationException) { }
         Check(unknown.Toggles == 0 && unknown.Closed == 1, "Unknown mic state changed blindly");

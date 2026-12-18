@@ -135,7 +135,7 @@ public sealed partial class MainWindow : Window
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-appearance-stress")) await VerifyAppearanceStressAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-caption-behavior")) await VerifyCaptionBehaviorAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-windows-translation")) await VerifyWindowsTranslationAsync(); };
-        Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-windows-live")) await VerifyWindowsLiveAsync(); };
+        Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Any(a => a is "--verify-windows-live" or "--verify-windows-start")) await VerifyWindowsLiveAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-caption-style")) await VerifyCaptionStyleAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-opacity")) await VerifyOpacityAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-mixed")) await VerifyMixedInputAsync(); };
@@ -220,7 +220,12 @@ public sealed partial class MainWindow : Window
         if (presenter.State == OverlappedPresenterState.Minimized) presenter.Restore();
         Activate();
     }
-    private async void StartClick(object sender, RoutedEventArgs e) => await StartAsync();
+    private async void StartClick(object sender, RoutedEventArgs e)
+    {
+        if (AssistPane.Visibility == Visibility.Visible && assistWorker == null)
+            resumeAssist?.Invoke();
+        await StartAsync();
+    }
     private void AiCorrectionChanged(object sender, RoutedEventArgs e)
     {
         SetAiCorrectionEnabled(AiCorrectionToggle.IsChecked == true);
@@ -1182,7 +1187,7 @@ public sealed partial class MainWindow : Window
             Toggle("本体のモードにWindows字幕の言語を自動で合わせる（次回Startから）", settings.AutoSwitchWindowsCaptionLanguage, v => settings.AutoSwitchWindowsCaptionLanguage = v);
             content.Children.Add(new TextBlock { Text = "英日翻訳では英語（米国）、日本語文字起こしでは日本語（日本）へWindows側の言語を切り替えます。初期値はON。Windowsの画面操作を自動化するため、言語選択画面が一時的に表示されます。言語ファイルの初回準備はWindows側で完了してください。Windows更新などで切り替えに失敗した場合は警告を表示します。画面を開かずに認識する場合はWhisper＋GPU/AMD NPUを選びます。", TextWrapping = TextWrapping.Wrap });
             content.Children.Add(new TextBlock { Text = "自動復旧は既定でON、待ち時間は3分です。無音だけでは再起動しません。Windows字幕と連携用プロセスを再起動し、ウィンドウを再表示します。再試行は60秒以上空け、10分で3回まで。PCの音量で判定するため、音楽などでも作動する場合はOFFにしてください。録音と保存済みの文章は保持します。", TextWrapping = TextWrapping.Wrap });
-            content.Children.Add(new TextBlock { Text = "Windows連携の入力はPC内音声、PC内音声＋マイクの2種類です。Startと入力切替時に、Windows側の「マイクオーディオを含める」を自動でON/OFFします。PC音声とマイクが重なるとPC音声が優先されます。マイク単独・指定アプリ・指定機器はWhisperを明示的に選択したときに使えます。Windows連携からWhisperへ自動では切り替えません。認識デバイスはWindows側に従います。Windows更新などでマイクの状態を確認できない場合は、診断を表示して停止します。", TextWrapping = TextWrapping.Wrap });
+            content.Children.Add(new TextBlock { Text = "Windows連携の入力はPC内音声、PC内音声＋マイクの2種類です。Startと入力切替時に、Windows側の「オーディオ ソース」（旧版は「設定」）でマイクのオン・オフを切り替えます。Live Assistの分離時はWindows側をPC音声のみにしてマイクはローカルWhisperで認識します。マイク単独・指定アプリ・指定機器はWhisperを明示的に選択したときに使えます。Windows連携からWhisperへ自動では切り替えません。認識デバイスはWindows側に従います。Windows更新などでマイクの状態を確認できない場合は、診断を表示して停止します。", TextWrapping = TextWrapping.Wrap });
             content.Children.Add(new TextBlock { Text = "音声認識に使うデバイス（Whisper／次回Startから）" });
             var device = new DownwardSelector { OwnerWindow = window, HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = new[] { "GPU自動（使えない場合はCPU）", "NVIDIA GPU（CUDA）", "AMD XDNA 2 NPU", "CPU" }, SelectedIndex = settings.CpuOnly || settings.InferenceDevice == "cpu" ? 3 : settings.InferenceDevice == "npu" ? 2 : settings.InferenceDevice == "cuda" ? 1 : 0 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(device, "音声認識デバイス");
@@ -1427,6 +1432,21 @@ public sealed partial class MainWindow : Window
         try
         {
             settings.SpeechEngine = "windows-live"; settings.AudioInputKind = "system"; settings.CaptionMode = "japanese"; ApplySettings();
+            if (Environment.GetCommandLineArgs().Contains("--verify-windows-start"))
+            {
+                var peer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(StartButton);
+                ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer.GetPattern(
+                    Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+                await Task.Delay(350);
+                for (int i = 0; i < 350 && !windowsBridgeConnected && captionStop != null; i++) await Task.Delay(100);
+                await Task.Delay(800);
+                if (!windowsBridgeConnected || windowsSession?.BridgeProcessId == null || captionStop == null || !StopButton.IsEnabled)
+                    throw new Exception(StatusText.Text);
+                await StopAsync();
+                passed = StartButton.IsEnabled;
+                File.WriteAllText(Path.Combine(root, "artifacts", "windows-live-verification.txt"), $"PASS={passed}; Start button, Windows audio source setup, connected, stop and ready");
+                return;
+            }
             CaptionClick(this, new RoutedEventArgs()); ((OverlappedPresenter)AppWindow.Presenter).Restore();
             await StartAsync();
             for (int i = 0; i < 100 && !StatusText.Text.Contains("接続済み") && captionStop is not null; i++) await Task.Delay(100);

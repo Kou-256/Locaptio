@@ -14,7 +14,7 @@ if (args.Contains("--verify-blocked-pipe")) { Thread.Sleep(Timeout.Infinite); re
 object outputLock = new();
 void Send(object data) { lock (outputLock) { Console.WriteLine(JsonSerializer.Serialize(data)); Console.Out.Flush(); } }
 AutomationElement? window = null, captionText = null;
-string last = ""; bool reported = false;
+string last = ""; bool reported = false, newBaseline = false;
 var connection = new CaptionConnectionMonitor();
 nint windowHandle = 0;
 string? requestedLanguage = args.SkipWhile(a => a != "--language").Skip(1).FirstOrDefault();
@@ -90,7 +90,8 @@ try
                     {
                         captionText = window.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "CaptionsTextBlock"));
                         last = captionText?.Current.Name ?? "";
-                        Send(new { type = "baseline", text = last });
+                        // 接続前の文字列は先に保持し、音声設定が成功してから接続完了を通知する。
+                        newBaseline = true;
                         languageHandled = requestedLanguage is null;
                     }
                     if (!languageHandled)
@@ -144,6 +145,7 @@ try
                 if (!reported) Send(new { type = "status", text = "Windowsのライブキャプションを起動し、言語の準備を完了してください。接続を待っています。" });
                 reported = true; Thread.Sleep(300); continue;
             }
+            if (newBaseline) { Send(new { type = "baseline", text = last }); newBaseline = false; }
             captionText ??= window.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "CaptionsTextBlock"));
             ObserveManualLanguage();
             if (captionText is null)
