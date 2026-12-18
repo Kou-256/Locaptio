@@ -11,6 +11,7 @@ public sealed partial class MainWindow
     private enum AssistInput { Playback, Microphone, Mixed, Separate }
     private AssistInput assistInput;
     private bool assistPractice;
+    private long assistClearedAt;
     private string lastPlayback = "";
     private readonly SortedDictionary<long, (int Revision, string Text)> ownLines = new();
     private long ownOffset;
@@ -38,7 +39,7 @@ public sealed partial class MainWindow
 
     private void RouteAssistCaption(CaptionUpdate update, bool microphone = false)
     {
-        if (update.Started < clearedAt || closing) return;
+        if (update.Started < Math.Max(clearedAt, assistClearedAt) || closing) return;
         bool mine = microphone || assistInput == AssistInput.Microphone;
         string time = DateTime.Now.ToString("HH:mm:ss");
         if (mine)

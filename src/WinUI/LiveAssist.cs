@@ -393,9 +393,15 @@ public sealed partial class MainWindow
         historyStatus.Opacity = .8;
         IEnumerable<AssistHistoryItem> CurrentHistory() => results.Children.OfType<StackPanel>()
             .Select(c => (long)c.Tag).Where(entries.ContainsKey).Select(id => entries[id] with { Pinned = pinned.Contains(id) });
+        AssistHistoryItem[] hiddenHistory = [];
         void Persist()
         {
-            try { journal.Save(CurrentHistory()); }
+            try
+            {
+                var visible = CurrentHistory().ToArray();
+                hiddenHistory = hiddenHistory.Take(Math.Max(0, AssistHistory.Capacity - visible.Length)).ToArray();
+                journal.Save(visible.Concat(hiddenHistory));
+            }
             catch { historyStatus.Text = "履歴の保存に失敗しました。空き容量と保存先を確認してください"; }
         }
         void DeleteCard(long id)
@@ -709,13 +715,14 @@ public sealed partial class MainWindow
                     if (e.Manual) state.Text = "一致する登録質問がありません";
                     return;
                 }
-                if (useDocs && r.Status == "推論中") return;
-                if (useDocs && r.Status == "資料を検索済み" || general && r.Status == "推論中") scroll.ChangeView(null, 0, null, true);
+                bool fallback = useDocs && string.IsNullOrEmpty(r.Evidence) && !dry;
+                if (useDocs && !fallback && r.Status == "推論中") return;
+                if (useDocs && r.Status == "資料を検索済み" || (general || fallback) && r.Status == "推論中") scroll.ChangeView(null, 0, null, true);
                 if (!cards.ContainsKey(e.Id) || floatingId == e.Id)
                 {
                     if (floatingId != e.Id) popupScroll.ChangeView(null, 0, null, true);
                     floatingId = e.Id;
-                    floatingQuestion.Text = e.English;
+                    floatingQuestion.Text = fallback ? "AI回答例 • " + e.English : e.English;
                     floatingAnswer.Text = r.Text;
                 }
                 if (!cards.TryGetValue(e.Id, out var card))
@@ -731,7 +738,7 @@ public sealed partial class MainWindow
                     bool candidate = (r.Model is "ルール" or "文脈判定") && r.Text.StartsWith("質問候補");
                     string questionText = candidate ? r.Text["質問候補".Length..].Trim() : e.English;
                     string savedAnswer = r.Status == "完了" && !candidate ? r.Text : "";
-                    entries[e.Id] = new(questionText, savedAnswer, e.Time, candidate ? "質問候補" : savedAnswer.Length > 0 ? "回答" : "未回答", pinned.Contains(e.Id));
+                    entries[e.Id] = new(questionText, savedAnswer, e.Time, candidate ? "質問候補" : savedAnswer.Length == 0 ? "未回答" : fallback ? "AI回答例" : "回答", pinned.Contains(e.Id));
                     Persist();
                 }
                 if (r.Status == "生成中" && card.Children.Count == 3 && card.Children[1] is TextBlock liveAnswer)
@@ -742,7 +749,8 @@ public sealed partial class MainWindow
                 }
                 card.Children.Clear();
                 string speaker = e.Manual ? "手動" : assistInput == AssistInput.Mixed ? "会話" : e.SpeakerId > 0 ? $"PC音声 • 話者 {e.SpeakerId} ({e.SpeakerConfidence:P0})" : "相手 • PC音声";
-                var source = Label($"{e.Time}   {speaker}   {string.Join(" / ", modes)}\n{e.English}");
+                string answerKind = fallback ? "AI回答例（該当資料なし）" : string.Join(" / ", modes);
+                var source = Label($"{e.Time}   {speaker}   {answerKind}\n{e.English}");
                 if (coaching) source.Text = $"{e.Time}   面接練習\n質問　{practicePrompt}\n回答　{e.English}";
                 source.FontSize = 12;
                 source.Opacity = .8;
@@ -997,6 +1005,14 @@ public sealed partial class MainWindow
             archive.Visibility = Visibility.Visible;
             archive.Children.Add(Label("セッション一覧 • このPCに保存した履歴"));
             var bar = Row(archive);
+            if (hiddenHistory.Length > 0)
+            {
+                var cleared = Label(string.Join("\n\n", hiddenHistory.Select(item => $"{item.Time}   {item.Question}\n{item.Answer}")));
+                cleared.Visibility = Visibility.Collapsed;
+                Add(bar, $"クリア前の履歴（{hiddenHistory.Length}件）", () =>
+                    cleared.Visibility = cleared.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible);
+                archive.Children.Add(cleared);
+            }
             Add(bar, "現在の履歴を保存", () =>
             {
                 if (cards.Count == 0) { state.Text = "保存できる履歴がありません"; return; }
@@ -1021,6 +1037,21 @@ public sealed partial class MainWindow
                 archive.Children.Add(view);
             }
         }
+        // 表示と推論中の文脈だけをクリアする。自動保存した質問は従来の削除操作まで残す。
+        void ClearAssist()
+        {
+            hiddenHistory = CurrentHistory().Concat(hiddenHistory).Take(AssistHistory.Capacity).ToArray();
+            Restore([]);
+            lastPlayback = manual.Text = "";
+            assistClearedAt = Stopwatch.GetTimestamp();
+            archive.Visibility = Visibility.Collapsed;
+            if (assistWorker != null) resetAssist?.Invoke();
+            scroll.ChangeView(null, 0, null, true);
+        }
+        var clearAssist = Add(actions, "クリア", ClearAssist);
+        actions.Children.Remove(clearAssist);
+        actions.Children.Insert(actions.Children.IndexOf(setup), clearAssist);
+        ToolTipService.SetToolTip(clearAssist, "Live Assistの回答・小窓・入力と会話の文脈をクリア。自動保存履歴はセッション一覧に残ります");
         Add(tools, "セッション一覧", Sessions);
         var clearAll = new Button { Content = "履歴を削除" };
         tools.Children.Add(clearAll);
@@ -1031,6 +1062,7 @@ public sealed partial class MainWindow
         confirmClear.Click += (_, _) =>
         {
             confirmClear.Visibility = Visibility.Collapsed;
+            hiddenHistory = []; archive.Children.Clear(); archive.Visibility = Visibility.Collapsed;
             Restore([]); Persist();
             if (assistWorker != null) resetAssist?.Invoke();
         };
@@ -1266,7 +1298,31 @@ public sealed partial class MainWindow
                     bool contextual = cards.TryGetValue(12, out var follow) && follow.Children.Count > 3;
                     report += $"\ncontextual={contextual} elapsed={timer.ElapsedMilliseconds}ms";
                     pass &= contextual;
+                    var previous = journal.Load();
+                    var clearPeer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(clearAssist);
+                    ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)clearPeer.GetPattern(
+                        Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+                    await Task.Delay(200);
+                    bool clearOk = cards.Count == 0 && floatingId == null && lastPlayback == "" && captionStop != null &&
+                        assistWorker != null && grounded && previous.SequenceEqual(journal.Load());
+                    pass &= clearOk;
+                    report += $"\nclear={clearOk}";
+                    async Task<string> AskAsync(long id, string question)
+                    {
+                        UpdateCaption(sample with { Id = id, Started = Stopwatch.GetTimestamp(), English = question, Final = true });
+                        for (int i = 0; i < 300 && (!entries.TryGetValue(id, out var entry) || entry.Answer.Length == 0); i++)
+                            await Task.Delay(100);
+                        return entries.GetValueOrDefault(id)?.Answer ?? "";
+                    }
+                    string team = await AskAsync(34, "あ聞こえてますか\\\nではあなたが、今までチームで取り組んできた経験をお聞かせください。");
+                    bool teamOk = team.Length > 10 && !team.Contains("根拠不足") && !entries[34].Question.Contains("聞こえ") && entries[34].Status == "AI回答例";
+                    report += $"\nteam={teamOk} {team}";
+                    string reverse = await AskAsync(35, "最後に何か質問はありますか？");
+                    bool reverseOk = reverse.Count(ch => ch is '？' or '?') >= 2 && !reverse.Contains("根拠不足");
+                    report += $"\nreverse={reverseOk} {reverse}";
+                    pass &= teamOk && reverseOk;
                     var saved = journal.Load();
+                    hiddenHistory = [];
                     Restore(saved);
                     pass &= saved.Length >= 3 && saved.Any(item => item.Question.StartsWith("あなたの研究内容") && item.Answer.Contains("30")) && saved.SequenceEqual(CurrentHistory());
                     report += $"\nrestored={cards.Count} pass={pass}";

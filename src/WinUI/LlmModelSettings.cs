@@ -15,7 +15,7 @@ public sealed partial class MainWindow
 
     private void AddLlmModelSettings(StackPanel content, Window owner)
     {
-        content.Children.Add(new TextBlock { Text = "ローカルLLMのモデル（AI補正・文脈翻訳・AI要約）", Margin = new Thickness(0, 8, 0, 0) });
+        content.Children.Add(new TextBlock { Text = "ローカルLLMのモデル（AI補正・文脈翻訳・AI要約・Live Assist）", Margin = new Thickness(0, 8, 0, 0) });
         string Label(LocalLlmModel m, string folder) => $"{m.Name}（約{m.Gigabytes:0.#}GB）— {m.Use}" + (folder.Length > 0 && m.IsDownloaded(folder) ? "　✓ダウンロード済み" : "");
         var models = LocalLlmModels.All;
         bool refreshing = false;
