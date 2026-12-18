@@ -61,6 +61,12 @@ with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Handler)
     focused = dict(config, Modes=["回答"], Grounded=True, Trigger="question", Base="", Model="local")
     notice = dict(event, English="あらかじめご了承ください。ビデオは常時オフでご参加ください。")
     assert not run(sys.argv[1], tmp, focused, [notice])
+    general = dict(focused, Grounded=False)
+    for docs in [[], config["Docs"]]:
+        answer = run(sys.argv[1], tmp, dict(general, Docs=docs), [notice, event])
+        assert [r["Status"] for r in answer] == ["推論中", "local"]
+        assert "一般知識" in answer[-1]["Text"] and "根拠不足" not in answer[-1]["Text"]
+        assert "研究メモ" not in answer[-1]["Preview"] and "30%" not in answer[-1]["Preview"]
     sequence = run(sys.argv[1], tmp, focused, [event, dict(notice, Revision=3)])
     assert [r["Status"] for r in sequence] == ["資料を検索済み", "local", "対象外"]
     assert "30%" in sequence[0]["Evidence"] and "無関連資料" not in sequence[1]["Preview"]

@@ -222,7 +222,9 @@ public sealed partial class MainWindow
             finally { assistLocal.Release(); }
         });
         var presetRow = Row(settingsPanel);
-        var presets = Choice(quick, lib.Presets.Keys.ToArray());
+        const string generalPreset = "AI回答（資料なし）";
+        string[] PresetNames() => lib.Presets.Keys.Prepend(generalPreset).Distinct().ToArray();
+        var presets = Choice(quick, PresetNames());
         presets.Height = tabHeight;
         presets.ItemTemplate = (DataTemplate)Root.Resources["AssistPresetItem"];
         presets.MaxWidth = 210;
@@ -237,19 +239,23 @@ public sealed partial class MainWindow
             var row = Row(settingsPanel);
             foreach (var mode in group.Split(' '))
             {
-                var cb = new CheckBox { Content = mode, MinWidth = 0, IsChecked = mode == "質問" };
+                var cb = new CheckBox { Content = mode, MinWidth = 0, IsChecked = mode == "回答" };
                 cb.Click += (_, _) => { Stop(); modeDescription.Text = string.Join(" ・ ", Modes()); };
                 checks.Add(cb); row.Children.Add(cb);
             }
         }
         string[] Modes() => checks.Where(x => x.IsChecked == true).Select(x => (string)x.Content).ToArray();
-        presets.SelectedItem = "カスタム";
+        presets.SelectedItem = generalPreset;
         Action? applyPreset = null;
         presets.SelectionChanged += (_, _) =>
         {
             bool running = assistWorker != null && !assistTesting;
             Stop();
-            if (presets.SelectedItem is string name && lib.Presets.TryGetValue(name, out var modes))
+            if (presets.SelectedItem is string name && name == generalPreset)
+            {
+                foreach (var cb in checks) cb.IsChecked = (string)cb.Content == "回答";
+            }
+            else if (presets.SelectedItem is string existing && lib.Presets.TryGetValue(existing, out var modes))
                 foreach (var cb in checks) cb.IsChecked = modes.Contains((string)cb.Content);
             if (provider.SelectedIndex != 0) modeDescription.Text = string.Join(" ・ ", Modes());
             if (running) applyPreset?.Invoke();
@@ -261,9 +267,9 @@ public sealed partial class MainWindow
             File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(lib));
             File.Move(file + ".tmp", file, true);
         }
-        void Refresh(string name) { Save(); presets.ItemsSource = lib.Presets.Keys.ToArray(); presets.SelectedItem = name; }
-        Add(presetRow, "保存", () => { if (presetName.Text.Trim() is string { Length: > 0 } n) { lib.Presets[n] = Modes(); Refresh(n); } });
-        Add(presetRow, "削除", () => { if (presets.SelectedItem is string n && n != "カスタム") { lib.Presets.Remove(n); Refresh("カスタム"); } });
+        void Refresh(string name) { Save(); presets.ItemsSource = PresetNames(); presets.SelectedItem = name; }
+        Add(presetRow, "保存", () => { if (presetName.Text.Trim() is string { Length: > 0 } n && n != generalPreset) { lib.Presets[n] = Modes(); Refresh(n); } });
+        Add(presetRow, "削除", () => { if (presets.SelectedItem is string n && n != "カスタム" && n != generalPreset) { lib.Presets.Remove(n); Refresh("カスタム"); } });
         var optionsRow = Row(settingsPanel);
         var duration = Choice(optionsRow, "30秒", "15秒", "60秒", "120秒");
         var format = Choice(optionsRow, "全文", "箇条書き");
@@ -490,8 +496,11 @@ public sealed partial class MainWindow
             SetGrounded(!grounded);
             if (grounded && !lib.Docs.Any(d => d.Enabled))
             {
-                SetGrounded(false); provider.SelectedIndex = 0; Start();
-                state.Text = "質問検出を継続中 • 「資料を追加」で PDF・Word・テキストを選択してください"; return;
+                SetGrounded(false);
+                if (provider.SelectedIndex == 1 && !File.Exists(LlmModelFile)) provider.SelectedIndex = 0;
+                Start();
+                if (assistWorker != null) state.Text += " • 資料は「資料を追加」から登録できます";
+                return;
             }
             try { StartWithLastQuestion(); } catch { state.Text = "詳細設定を確認してください"; }
         };
@@ -608,7 +617,7 @@ public sealed partial class MainWindow
             if (promptOnly && !test && (provider.SelectedIndex == 0 || string.IsNullOrWhiteSpace(promptText.Text)))
             { state.Text = "AI とプロンプトを選んでください"; return; }
             bool useDocs = grounded && !test && selectedSet == null && !promptOnly;
-            if (useDocs && !lib.Docs.Any(d => d.Enabled)) { state.Text = "資料を追加するか「参照する」をオンにしてください"; return; }
+            if (useDocs && !lib.Docs.Any(d => d.Enabled)) { SetGrounded(false); useDocs = false; }
             if (useDocs && (provider.SelectedIndex == 0 || provider.SelectedIndex == 1 && !File.Exists(LlmModelFile)))
             {
                 SetGrounded(false); provider.SelectedIndex = 0; Start();
@@ -642,19 +651,22 @@ public sealed partial class MainWindow
             if (!originalOnly && (!File.Exists(file) || lib.Options != options.Text || lib.Custom != custom.Text))
             { lib.Options = options.Text; lib.Custom = custom.Text; Save(); }
             var instruction = promptOnly ? promptText.Text : custom.Text;
-            if (useDocs)
+            bool general = !useDocs && !test && !promptOnly && selectedSet == null && provider.SelectedIndex != 0
+                && Modes().SequenceEqual(new[] { "回答" });
+            bool autoAnswer = useDocs || general;
+            if (autoAnswer)
             {
-                config["Grounded"] = true;
+                config["Grounded"] = useDocs;
                 config["Trigger"] = "question";
                 config["History"] = 3;
                 limit = Math.Min(limit, 256);
                 config["Tokens"] = limit;
-                instruction = "";
+                if (useDocs) instruction = "";
             }
             var modes = useDocs ? new[] { "回答" } : promptOnly ? new[] { "プロンプト" } : set != null ? new[] { coaching ? "AI面接" : "Q&A", set.Name } : provider.SelectedIndex == 0 ? new[] { "質問" } : Modes();
             // 不明瞭な発話の判定は端末内に限定。外部APIには判定目的で会話全体を送らない。
             bool contextual = !dry && !test && !remote && set == null && !promptOnly && File.Exists(LlmModelFile)
-                && (useDocs || provider.SelectedIndex == 0 || modes.SequenceEqual(new[] { "質問" }));
+                && (autoAnswer || provider.SelectedIndex == 0 || modes.SequenceEqual(new[] { "質問" }));
             config["Contextual"] = contextual;
             config["Version"] = 1; config["Modes"] = JsonSerializer.SerializeToNode(modes);
             config["Custom"] = (modes.Contains("回答") ? $"回答は{duration.SelectedItem}の{format.SelectedItem}。" : "")
@@ -664,7 +676,7 @@ public sealed partial class MainWindow
             config["Model"] = dry ? "送信なし" : remote ? model.Text.Trim() : provider.SelectedIndex == 1 ? Path.GetFileName(LlmModelFile) : "";
             config["Base"] = remote ? url.Text.Trim() : "";
             config["Key"] = remote ? key.Password : "";
-            config["Docs"] = JsonSerializer.SerializeToNode(lib.Docs.Where(d => d.Enabled &&
+            config["Docs"] = JsonSerializer.SerializeToNode(lib.Docs.Where(d => !general && d.Enabled &&
                 (modes.Any(m => m is "回答" or "整合性" or "用語") || !string.IsNullOrWhiteSpace(instruction))).Select(d => new { Name = d.Profile + "/" + d.Name, d.Text }));
             if (set != null)
             {
@@ -684,6 +696,7 @@ public sealed partial class MainWindow
             if (config.ToJsonString().Length > 30_000_000) { state.Text = "参照資料が多すぎます"; return; }
             if (!retain && cards.Count > 0) Restore(CurrentHistory());
             string label = originalOnly ? $"{set!.Name} • 端末内" : dry ? "プレビュー" : remote ? model.Text + " • " + url.Text : (string)provider.SelectedItem;
+            if (general) label += " • AI回答（資料なし）";
             string practicePrompt = coaching ? practiceQuestion.Text : "";
             AssistWorker worker = null!;
             void Show(AssistResult r)
@@ -697,7 +710,7 @@ public sealed partial class MainWindow
                     return;
                 }
                 if (useDocs && r.Status == "推論中") return;
-                if (useDocs && r.Status == "資料を検索済み") scroll.ChangeView(null, 0, null, true);
+                if (useDocs && r.Status == "資料を検索済み" || general && r.Status == "推論中") scroll.ChangeView(null, 0, null, true);
                 if (!cards.ContainsKey(e.Id) || floatingId == e.Id)
                 {
                     if (floatingId != e.Id) popupScroll.ChangeView(null, 0, null, true);
@@ -792,8 +805,8 @@ public sealed partial class MainWindow
                 }
                 if (r.Status != "対象外") judgement++;
                 if (r.Status != "local") { Show(r); return; }
-                var pending = useDocs ? cards.GetValueOrDefault(r.Event.Id)?.Children.ElementAtOrDefault(1) : null;
-                bool Obsolete() => assistWorker != worker || (useDocs && pending != cards.GetValueOrDefault(r.Event.Id)?.Children.ElementAtOrDefault(1));
+                var pending = autoAnswer ? cards.GetValueOrDefault(r.Event.Id)?.Children.ElementAtOrDefault(1) : null;
+                bool Obsolete() => assistWorker != worker || (autoAnswer && pending != cards.GetValueOrDefault(r.Event.Id)?.Children.ElementAtOrDefault(1));
                 await assistLocal.WaitAsync();
                 if (Obsolete()) { assistLocal.Release(); return; }
                 try
@@ -809,7 +822,7 @@ public sealed partial class MainWindow
                         if (first == 0) first = Math.Max(1, timer.ElapsedMilliseconds);
                         Show(r with { Text = chunk, Status = "生成中" });
                     }
-                    var response = await llm.AssistAsync(r.Text, r.Preview, limit, useDocs ? Stream : null);
+                    var response = await llm.AssistAsync(r.Text, r.Preview, limit, autoAnswer ? Stream : null);
                     if (Obsolete()) return;
                     toolLlmUsed = Stopwatch.GetTimestamp();
                     worker.Post(r.Event with { Feedback = response.Text, English = "" });
@@ -822,7 +835,7 @@ public sealed partial class MainWindow
             assistTesting = test; assistWorker = worker; worker.Start();
             resetAssist = test ? Stop : () => { try { Start(); } catch { Stop(); } };
             state.Text = label + (contextual ? " • 文脈判定" : "") + (useDocs ? " • 資料回答 • 質問を待機中" : " • 確定発話を待機中");
-            if (contextual || useDocs && provider.SelectedIndex == 1 && !dry) _ = WarmAsync();
+            if (contextual || autoAnswer && provider.SelectedIndex == 1 && !dry) _ = WarmAsync();
             async Task WarmAsync()
             {
                 if (!await assistLocal.WaitAsync(0)) return;
@@ -1026,19 +1039,22 @@ public sealed partial class MainWindow
         applyPreset = () => { try { Start(); } catch { Stop(); } };
         resumeAssist = () =>
         {
-            if (grounded && provider.SelectedIndex == 1 && assistWorker == null && !verify) { try { Start(); } catch { state.Text = "資料回答の設定を確認してください"; } }
+            if (!practice && !promptOnly && selectedSet == null && manager.Visibility != Visibility.Visible && provider.SelectedIndex == 1 && assistWorker == null && !verify) { try { Start(); } catch { state.Text = "資料回答の設定を確認してください"; } }
             if (!practice && !promptOnly && manager.Visibility != Visibility.Visible && (provider.SelectedIndex == 0 || selectedSet is { NeedsAI: false }) && !verify)
             {
                 try { Start(); } catch { state.Text = "設定を確認し、開始・適用を押してください"; }
             }
         };
-        if (!isolated && lib.Docs.Any(d => d.Enabled))
+        // 保存済みの資料があっても、利用者が資料回答を選択するまでは読み込まない。
+        void ChooseDefault()
         {
-            SetGrounded(true);
-            try { Start(); } catch { state.Text = "資料回答の設定を確認してください"; }
+            provider.SelectedIndex = File.Exists(LlmModelFile) ? 1 : 0;
         }
+        if (!verify) ChooseDefault();
         AssistPane.Child = host;
         OpenAssist();
+        if (!verify && provider.SelectedIndex == 0)
+            state.Text = "質問検出中 • AI回答には設定でローカル LLM を準備するか、API を選択してください";
         if (verify) _ = VerifyAsync();
         async Task VerifyAsync()
         {
@@ -1198,8 +1214,37 @@ public sealed partial class MainWindow
                 }
                 if (Environment.GetCommandLineArgs().Contains("--verify-assist-local"))
                 {
-                    provider.SelectedIndex = 1;
+                    ChooseDefault();
                     assistInput = AssistInput.Mixed;
+                    Start();
+                    UpdateCaption(sample with { Id = 32, English = "機械学習の過学習とは何ですか。", Final = true });
+                    for (int i = 0; i < 600 && (!entries.TryGetValue(32, out var gen) || gen.Answer.Length == 0); i++) await Task.Delay(100);
+                    string generated = entries[32].Answer;
+                    bool generalOk = !grounded && generated.Length > 8 && !generated.Contains("根拠不足") && !generated.Contains("質問候補");
+                    pass &= generalOk;
+                    report += $"\ngeneral={generalOk} {generated}";
+                    async Task<bool> CheckPin(StackPanel card)
+                    {
+                        await Task.Delay(120);
+                        scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+                        await Task.Delay(100);
+                        var button = card.Children.OfType<Panel>().SelectMany(p => p.Children.OfType<Button>()).Single(b => b.Content as string == "固定");
+                        button.Focus(FocusState.Programmatic);
+                        var peer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button);
+                        ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer.GetPattern(
+                            Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+                        await Task.Delay(300);
+                        double topY = card.TransformToVisual(scroll).TransformPoint(default).Y;
+                        return results.Children[0] == card && journal.Load()[0].Pinned && Math.Abs(topY) <= 3 && scroll.ScrollableHeight > scroll.VerticalOffset + 10;
+                    }
+                    bool pinOk = await CheckPin(cards[32]);
+                    var fixtures = Enumerable.Range(1, 14).Select(i => new AssistHistoryItem($"検証用の質問 {i}", "回答例", "12:00", "回答", false));
+                    var originals = CurrentHistory().ToArray();
+                    Restore(originals.Concat(fixtures));
+                    bool restoredPin = await CheckPin((StackPanel)results.Children.Last());
+                    pass &= pinOk && restoredPin;
+                    report += $"\npin={pinOk} restoredPin={restoredPin}";
+                    Restore(originals); Persist();
                     SetGrounded(true);
                     lib.Docs.Add(new("研究", "概要", "ベイズ最適化を採用し、試行回数を30%削減しました。", true));
                     var beforeRestart = CurrentHistory().ToArray();
