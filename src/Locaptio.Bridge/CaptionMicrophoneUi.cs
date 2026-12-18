@@ -30,13 +30,24 @@ internal sealed class CaptionMicrophoneUi(nint handle) : ICaptionMicrophoneUi
         if (item.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke)) { ((InvokePattern)invoke).Invoke(); return; }
         throw new InvalidOperationException("Windows側のメニューを操作できませんでした。");
     }
-    private static AutomationElement Wait(Func<AutomationElement?> find)
+    private static AutomationElement Wait(Func<AutomationElement?> find, bool requireEnabled = true)
     {
         long until = Environment.TickCount64 + 3000;
-        do { if (find() is { } item && item.Current.IsEnabled) return item; Thread.Sleep(100); } while (Environment.TickCount64 < until);
+        do { if (find() is { } item && (!requireEnabled || item.Current.IsEnabled)) return item; Thread.Sleep(100); } while (Environment.TickCount64 < until);
         throw new InvalidOperationException("Windows字幕の「オーディオ ソース → マイク オーディオを含める」が見つかりません。歯車メニューを閉じてから再度開始してください。");
     }
     public void Open()
+    {
+        try { OpenMenu(); }
+        catch (Exception ex) when (ex is InvalidOperationException or ElementNotAvailableException)
+        {
+            // 起動直後や項目の切替直後はフライアウトが作り直される。読み取りだけを再試行。
+            Close();
+            Thread.Sleep(250);
+            OpenMenu();
+        }
+    }
+    private void OpenMenu()
     {
         if ((microphone = FindMicrophone()) is not null) return;
         // 新版にも「設定」は残るため、音声専用のサブメニューを先に探す。
@@ -48,7 +59,7 @@ internal sealed class CaptionMicrophoneUi(nint handle) : ICaptionMicrophoneUi
             submenu = Wait(FindSubmenu);
         }
         Invoke(submenu);
-        Wait(() => FindMicrophone() ?? FindSystemAudio());
+        Wait(FindMicrophone, requireEnabled: false);
     }
     private static bool? Read(AutomationElement? item) =>
         item?.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle) == true
@@ -56,18 +67,15 @@ internal sealed class CaptionMicrophoneUi(nint handle) : ICaptionMicrophoneUi
             : null;
     public bool? Enabled => Read(microphone = FindMicrophone());
     public bool? SystemAudioEnabled => Read(FindSystemAudio());
-    public void EnableSystemAudio()
+    public void SetSystemAudio(bool enabled)
     {
         var item = FindSystemAudio();
-        if (Read(item) == true) return;
+        if (Read(item) == enabled) return;
         if (item is null || Read(item) is null) throw new InvalidOperationException("システム オーディオの状態を確認できません。");
         ((TogglePattern)item.GetCurrentPattern(TogglePattern.Pattern)).Toggle();
-        // バージョンによって選択後にメニューが閉じる。必要な場合だけ開き直す。
-        Wait(() =>
-        {
-            if (FindSystemAudio() is null) Open();
-            return SystemAudioEnabled == true ? FindMicrophone() : null;
-        });
+        Thread.Sleep(180);
+        Open();
+        if (SystemAudioEnabled != enabled) throw new InvalidOperationException("システム オーディオを切り替えられませんでした。");
     }
     public void Toggle()
     {

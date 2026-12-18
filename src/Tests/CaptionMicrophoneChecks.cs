@@ -9,7 +9,7 @@ internal static class CaptionMicrophoneChecks
         public bool? Enabled { get; private set; } = enabled;
         public bool? SystemAudioEnabled { get; set; }
         public int Toggles, Closed, Opened, SystemChanges;
-        public void EnableSystemAudio() { SystemChanges++; SystemAudioEnabled = true; }
+        public void SetSystemAudio(bool enabled) { SystemChanges++; SystemAudioEnabled = enabled; }
         public void Open() { Opened++; }
         public void Toggle() { Toggles++; if (!apply) throw new InvalidOperationException("UIA toggle failed"); Enabled = !Enabled; }
         public void Close() => Closed++;
@@ -27,6 +27,12 @@ internal static class CaptionMicrophoneChecks
         CaptionMicrophonePolicy.Synchronize(modern, false);
         Check(modern.SystemChanges == 1 && modern.SystemAudioEnabled == true && modern.Toggles == 1 && modern.Enabled == false, "Audio sources did not switch from microphone only to playback only");
         Check(ui.SystemChanges == 0, "Legacy settings must not assume a system audio toggle");
+        CaptionMicrophonePolicy.Synchronize(modern, true, microphoneOnly: true);
+        CaptionMicrophonePolicy.Synchronize(modern, true, microphoneOnly: true);
+        Check(modern.Enabled == true && modern.SystemAudioEnabled == false && modern.Toggles == 2 && modern.SystemChanges == 2, "Mic isolation failed");
+        var legacy = new Ui(false);
+        try { CaptionMicrophonePolicy.Synchronize(legacy, true, true); throw new Exception("Mixed audio accepted"); } catch (InvalidOperationException) { }
+        Check(legacy.Toggles == 0, "Legacy Windows microphone enabled without source isolation");
         var unknown = new Ui(null);
         try { CaptionMicrophonePolicy.Synchronize(unknown, true); throw new Exception("Unknown state accepted"); } catch (InvalidOperationException) { }
         Check(unknown.Toggles == 0 && unknown.Closed == 1, "Unknown mic state changed blindly");
