@@ -90,6 +90,12 @@ public sealed partial class MainWindow : Window
         if (Environment.GetCommandLineArgs().Contains("--verify-cuda")) { settings.InferenceDevice = "cuda"; settings.CpuOnly = false; settings.CaptionMode = "translate"; settings.UseLocalLlm = false; }
         InitializeComponent();
         Root.SizeChanged += (_, _) => { if (AssistPane.Visibility == Visibility.Visible) ArrangeSupportPanes(); };
+        AssistWorkspace.SizeChanged += (_, _) => ApplyAssistSplit();
+        CaptionList.SizeChanged += (_, _) =>
+        {
+            if (AssistPane.Visibility == Visibility.Visible && followLatest && history.Count > 0)
+            { followPasses = 3; followTimer.Start(); }
+        };
         if (Environment.GetCommandLineArgs().Contains("--verify-live-assist"))
             Root.Loaded += (_, e) => AssistClick(this, e);
         CaptionList.ItemsSource = history; InitializeTranscriptSelection(); InitializeInlineEditing(); InitializeLiveSummary(); InitializeRecordingPlayback(); InitializeStatusDetails(); InitializeTranscriptTools(); InitializeCommandStates(); followTimer.Tick += FollowHistory; hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);

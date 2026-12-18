@@ -40,7 +40,7 @@ public sealed partial class MainWindow
         string folder = VerificationRun ? Path.Combine(Path.GetTempPath(), "Locaptio-verify-autosave-" + Environment.ProcessId) : Path.GetDirectoryName(SessionAutosave.DefaultPath)!;
         autosavePath = Path.Combine(folder, $"session-{Environment.ProcessId}.json"); pendingRecoveryPath = Path.Combine(folder, "pending.json");
         autosaveTimer.Tick += (_, _) => WriteAutosave(); autosaveTimer.Start();
-        history.CollectionChanged += (_, _) => EmptyState.Visibility = history.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        history.CollectionChanged += (_, _) => EmptyState.Visibility = history.Count == 0 && AssistPane.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         // The full status lives in a popup; keep its latest line visible at the bottom of the window.
         StatusLine.Text = StatusText.Text;
         StatusText.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) => StatusLine.Text = StatusText.Text.ReplaceLineEndings(" "));

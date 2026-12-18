@@ -102,16 +102,19 @@ public sealed partial class MainWindow
             var box = new ComboBox { ItemsSource = values, SelectedIndex = 0 };
             panel.Children.Add(box); return box;
         }
+        Action<bool>? compactAnswer = null;
         StackPanel? activeSelection = null;
         void Stop()
         {
+            compactAnswer?.Invoke(false);
             if (activeSelection?.Tag is true) activeSelection.Visibility = Visibility.Visible;
             assistWorker?.Dispose(); assistWorker = null; assistPractice = false; assistTesting = false; resetAssist = null; state.Text = "停止中";
         }
         stopAssist = Stop;
         var titleBar = Row(top);
-        titleBar.Children.Add(new TextBlock { Text = "Live Assist", FontSize = 16,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        var title = new TextBlock { Text = "Live Assist", FontSize = 16,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        titleBar.Children.Add(title);
         var close = new Button { Content = new FontIcon { Glyph = "\uE711", FontSize = 12 }, HorizontalAlignment = HorizontalAlignment.Right,
             Padding = new Thickness(6), Background = null, BorderThickness = new Thickness(0) };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(close, "Live Assist を終了");
@@ -152,6 +155,7 @@ public sealed partial class MainWindow
             setup.IsChecked = visible;
             settingsPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             results.Visibility = visible ? Visibility.Collapsed : Visibility.Visible;
+            if (selectedSet != null && !practice && assistWorker != null && captionStop != null && !assistTesting) quick.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             scroll.ChangeView(null, 0, null, true);
         }
         setup.Click += (_, _) => Details(setup.IsChecked == true);
@@ -487,7 +491,8 @@ public sealed partial class MainWindow
                 source.FontSize = 12;
                 source.Opacity = .8;
                 card.Children.Add(source);
-                var answer = Label(r.Text); answer.FontSize = 17; card.Children.Add(answer);
+                var answer = Label(r.Text); answer.FontSize = Math.Clamp(settings.AssistAnswerSize, 16, 48);
+                answer.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold; card.Children.Add(answer);
                 var u = r.Usage;
                 state.Text = !remote ? $"{label} • {r.Status}" : $"{label} • {r.Status}   {u.Requests}回   入力 {u.Input} / 出力 {u.Output} / キャッシュ {u.Cached}   推定 {u.Cost:F6} / 日 {u.Day:F6} / 月 {u.Month:F6} {(u.Estimated ? "（トークン概算含む）" : "")}";
                 var timing = Label($"{r.Model}   {r.Status}   {r.Ms} ms" + (r.First > 0 ? $"   初回 {r.First} ms" : ""));
@@ -540,8 +545,7 @@ public sealed partial class MainWindow
             if (set != null && !coaching && captionStop != null)
             {
                 selection.Visibility = Visibility.Collapsed;
-                qaButton.Content = "Q&A ▾";
-                ToolTipService.SetToolTip(qaButton, "Q&A セット変更 • " + set.Name);
+                compactAnswer?.Invoke(true);
             }
             if (coaching) state.Text = "面接練習 • 話すか、手動入力で回答してください";
             if (test) worker.Post(new(--manualId, 1, "test", true, 0, 0, "", false, false, "", true, true));
@@ -550,9 +554,29 @@ public sealed partial class MainWindow
         foreach (var field in new[] { options, custom, model }) field.TextChanged += (_, _) => Stop();
         foreach (var field in new[] { duration, format, level, lines }) field.SelectionChanged += (_, _) => Stop();
         key.PasswordChanged += (_, _) => Stop();
+        var changeSet = Add(actions, "Q&A ▾", () => openSets?.Invoke());
+        changeSet.Visibility = Visibility.Collapsed;
+        ToolTipService.SetToolTip(changeSet, "Q&A セット変更");
         var apply = Add(actions, "適用", () => Start());
+        compactAnswer = compact =>
+        {
+            title.Text = compact ? "回答" : "Live Assist";
+            apply.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            setup.Visibility = compact && !setup.IsEnabled ? Visibility.Collapsed : Visibility.Visible;
+            changeSet.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+            quick.Visibility = compact || manager.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        };
         Add(actions, "停止", Stop);
         actions.Children.Add(setup);
+        void Zoom(double step)
+        {
+            settings.AssistAnswerSize = Math.Clamp(settings.AssistAnswerSize + step, 16, 48);
+            foreach (var card in cards.Values)
+                if (card.Children.Count > 1 && card.Children[1] is TextBlock text) text.FontSize = settings.AssistAnswerSize;
+            if (!isolated) settings.Save();
+        }
+        ToolTipService.SetToolTip(Add(actions, "A−", () => Zoom(-2)), "回答の文字を小さくする");
+        ToolTipService.SetToolTip(Add(actions, "A＋", () => Zoom(2)), "回答の文字を大きくする");
         actions.Children.Add(close);
         var manual = Box(body, "手動入力（空欄で直近のPC音声を使用）");
         var tools = Row(body);
@@ -767,6 +791,8 @@ public sealed partial class MainWindow
                     await CaptureElementAsync(Root, Path.Combine(root, "artifacts", "qa-list.png"));
                     await Press("選択");
                     Start();
+                    ClearCaptions();
+                    sample = sample with { Started = Stopwatch.GetTimestamp() };
                     assistInput = AssistInput.Mixed;
                     ArrangeSupportPanes();
                     RouteAssistCaption(sample with { Id = 5, English = "研究の目的について教えてください。", Final = true });
@@ -783,6 +809,23 @@ public sealed partial class MainWindow
                     bool exact = cards[7].Children.OfType<TextBlock>().ElementAt(1).Text == qa.Items[0].Answer;
                     await Task.Delay(300);
                     await CaptureElementAsync(Root, Path.Combine(root, "artifacts", "qa-response.png"));
+                    double answerWidth = AssistPane.ActualWidth, logHeight = OwnPane.ActualHeight;
+                    var oldShares = (settings.AssistAnswerShare, settings.AssistPlaybackShare);
+                    AssistResizeDrag(AnswerGrip, new Microsoft.UI.Xaml.Controls.Primitives.DragDeltaEventArgs(-80, 0));
+                    AssistResizeDrag(LogGrip, new Microsoft.UI.Xaml.Controls.Primitives.DragDeltaEventArgs(0, -36));
+                    await Task.Delay(220);
+                    Zoom(2);
+                    bool zoomed = cards[7].Children.OfType<TextBlock>().ElementAt(1).FontSize == settings.AssistAnswerSize;
+                    Zoom(-2);
+                    bool resized = zoomed && AssistPane.ActualWidth < answerWidth - 10 && OwnPane.ActualHeight > logHeight + 10
+                        && AssistPane.ActualOffset.X < AssistLogs.ActualOffset.X && PlaybackPane.ActualOffset.Y < OwnPane.ActualOffset.Y;
+                    await CaptureElementAsync(Root, Path.Combine(root, "artifacts", "qa-resized.png"));
+                    (settings.AssistAnswerShare, settings.AssistPlaybackShare) = oldShares;
+                    ApplyAssistSplit();
+                    await Task.Delay(150);
+                    resized &= Math.Abs(AssistPane.ActualWidth - answerWidth) <= 1 && Math.Abs(OwnPane.ActualHeight - logHeight) <= 1;
+                    pass &= resized;
+                    report += $"\nresized={resized}";
                     UpdateCaption(sample with { Id = 7, Revision = 2, English = "好きな映画は何ですか", Final = true });
                     for (int i = 0; i < 100 && cards.ContainsKey(7); i++) await Task.Delay(30);
                     pass &= exact && !cards.ContainsKey(7);

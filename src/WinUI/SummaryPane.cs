@@ -65,39 +65,32 @@ public sealed partial class MainWindow
         if (visible) EnsurePlaybackSpace();
     }
 
-    // 音声・録画ツールは本体のまま。狭いときは補助欄だけを上下に分ける。
     private void ArrangeSupportPanes()
     {
         bool assist = AssistPane.Visibility == Visibility.Visible;
         bool summary = SummaryPane.Visibility == Visibility.Visible;
         double width = Root.ActualWidth > 0 ? Root.ActualWidth : 1080;
-        double assistWidth = Math.Clamp(width * .42, 340, 540);
-        assistWidth = Math.Min(assistWidth, Math.Max(220, width - 210));
-        if (assist && summary && width >= 830) assistWidth = Math.Clamp(width * .36, 308, 500);
-        bool stack = assist && summary && width < 830;
-        double summaryMax = assist ? width - assistWidth - 340 : width * .7;
-        AssistPane.Width = assistWidth;
-        SummaryPane.Width = stack ? assistWidth : Math.Clamp(settings.SummaryPaneWidth, 260, Math.Max(260, summaryMax));
-        SupportArea.RowDefinitions[1].Height = stack ? new GridLength(.8, GridUnitType.Star) : GridLength.Auto;
-        SupportArea.RowSpacing = stack ? 8 : 0;
-        SupportArea.ColumnSpacing = assist && summary && !stack ? 8 : 0;
-        Grid.SetColumn(SummaryPane, stack ? 0 : 1);
-        Grid.SetRow(SummaryPane, stack ? 1 : 0);
-        SummaryResizeGrip.Visibility = summary && !stack ? Visibility.Visible : Visibility.Collapsed;
-        double reserved = (assist ? assistWidth + 10 : 0) + (summary && !stack ? SummaryPane.Width + (assist ? 8 : 10) : 0);
+        double max = assist ? width - 610 : width * .7;
+        double min = assist ? Math.Clamp(width * .3, 190, 260) : 260;
+        SummaryPane.Width = Math.Clamp(settings.SummaryPaneWidth, min, Math.Max(min, max));
+        SummaryResizeGrip.Visibility = summary ? Visibility.Visible : Visibility.Collapsed;
+        double reserved = summary ? SummaryPane.Width + 10 : 0;
         SummaryResizeGrip.Margin = new Thickness(0, 24, Math.Max(0, reserved - 8), 24);
+        AssistWorkspace.Margin = new Thickness(0, 0, assist ? reserved : 0, 0);
+        Header.Margin = CaptionList.Margin = new Thickness(0, 0, assist ? 0 : reserved, 0);
+        ResumeHistoryButton.Margin = new Thickness(0, 0, 24 + (assist ? 0 : reserved), 12);
+        EmptyState.Visibility = !assist && history.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        OwnPane.Visibility = PlaybackTitle.Visibility = AnswerGrip.Visibility = LogGrip.Visibility = AssistPane.Visibility;
+        PlaybackPane.BorderThickness = new Thickness(assist ? 1 : 0);
+        PlaybackPane.Padding = assist ? new Thickness(0, 9, 0, 6) : new Thickness(0);
         bool blocked = captionStop != null && assistInput == AssistInput.Mixed;
-        bool showOwn = assist && (blocked || ownLines.Count > 0 || captionStop != null && assistInput is AssistInput.Separate or AssistInput.Microphone);
         SeparateButton.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
+        PlaybackTitle.Text = blocked ? "混合音声" : captionStop != null && assistInput == AssistInput.Microphone ? "マイクの文字起こし" : "相手の文字起こし";
         if (blocked) OwnStatus.Text = "混合音声のため自動回答を保留中";
-        OwnPane.Visibility = showOwn ? Visibility.Visible : Visibility.Collapsed;
-        OwnPane.Margin = Header.Margin = new Thickness(0, 0, reserved, 0);
-        OwnPane.Height = Math.Clamp(SupportArea.ActualHeight * .38, 96, 250);
-        double bottom = showOwn ? OwnPane.Height + 8 : 0;
-        EmptyState.Margin = new Thickness(0, 0, assist ? reserved : 0, bottom);
-        CaptionList.Margin = new Thickness(0, 0, reserved, bottom);
-        ResumeHistoryButton.Margin = new Thickness(0, 0, 24 + reserved, 12 + bottom);
+        else if (captionStop == null && ownLines.Count == 0) OwnStatus.Text = "PC内音声＋マイクで開始";
+        ApplyAssistSplit();
     }
+
     private void ClearSummary()
     {
         summaryItems = []; ResetLiveSummary();

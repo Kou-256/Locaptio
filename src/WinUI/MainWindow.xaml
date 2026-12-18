@@ -161,14 +161,30 @@
    </ListView>
   </StackPanel>
   </StackPanel>
-  <Grid x:Name="Header" Grid.Row="3" ColumnSpacing="20" Padding="10,0,26,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions><TextBlock x:Name="EnglishHeader" Text="English" Foreground="#C8C8C8"/><TextBlock x:Name="JapaneseHeader" Grid.Column="1" Text="日本語" Foreground="#C8C8C8"/></Grid>
-  <ListView x:Name="CaptionList" Grid.Row="4" SelectionMode="None" IsItemClickEnabled="False" Padding="0" ContainerContentChanging="CaptionContainerChanging" Loaded="CaptionListLoaded" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+  <Grid x:Name="AssistWorkspace" Grid.Row="4">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="0"/><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+   <Border x:Name="AssistPane" Visibility="Collapsed" BorderBrush="#858585" BorderThickness="1" CornerRadius="8" Padding="12,10,6,10" AutomationProperties.Name="Live Assist"/>
+   <Thumb x:Name="AnswerGrip" Grid.Column="1" Width="14" Visibility="Collapsed" DragDelta="AssistResizeDrag" DragCompleted="AssistResizeEnd" DoubleTapped="AssistResetSize" AutomationProperties.Name="回答欄の幅" ToolTipService.ToolTip="左右にドラッグで回答欄の幅を変更・ダブルクリックで初期幅">
+    <Thumb.Template><ControlTemplate TargetType="Thumb">
+     <Grid Background="Transparent"><Border Background="{ThemeResource TextFillColorSecondaryBrush}" Width="4" Height="52" CornerRadius="2" Opacity=".65"/></Grid>
+    </ControlTemplate></Thumb.Template>
+   </Thumb>
+   <Grid Grid.Column="2" x:Name="AssistLogs">
+    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+    <Grid x:Name="PlaybackPane" BorderBrush="#858585" CornerRadius="8" RowSpacing="6">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <TextBlock x:Name="PlaybackTitle" Visibility="Collapsed" Margin="12,0,4,0" FontWeight="SemiBold" Text="相手の文字起こし"/>
+  <Grid x:Name="Header" Grid.Column="1" ColumnSpacing="20" Padding="10,0,26,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions><TextBlock x:Name="EnglishHeader" Text="English" Foreground="#C8C8C8"/><TextBlock x:Name="JapaneseHeader" Grid.Column="1" Text="日本語" Foreground="#C8C8C8"/></Grid>
+    </Grid>
+  <ListView x:Name="CaptionList" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="False" Padding="0" ContainerContentChanging="CaptionContainerChanging" Loaded="CaptionListLoaded" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
    <ListView.ItemsPanel><ItemsPanelTemplate><ItemsStackPanel ItemsUpdatingScrollMode="KeepItemsInView"/></ItemsPanelTemplate></ListView.ItemsPanel>
    <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0"/><Setter Property="MinHeight" Value="0"/><Setter Property="IsTabStop" Value="False"/></Style></ListView.ItemContainerStyle>
    <!-- Children 0 and 1 are the text columns used by selection and playback. Child 2 is the bookmark bar, child 3 the edited mark. -->
    <ListView.ItemTemplate><DataTemplate><Grid ColumnSpacing="20" Padding="10,0,26,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions><TextBlock Text="{Binding English}" TextWrapping="Wrap" IsTextSelectionEnabled="False" SelectionChanged="CaptionSelectionChanged" Unloaded="CaptionTextUnloaded"/><TextBlock Grid.Column="1" Text="{Binding Japanese}" TextWrapping="Wrap" IsTextSelectionEnabled="False" SelectionChanged="CaptionSelectionChanged" Unloaded="CaptionTextUnloaded"/><Border Grid.ColumnSpan="2" HorizontalAlignment="Left" Width="5" Margin="-10,3,0,3" CornerRadius="2" Background="#F5B942" Visibility="Collapsed"/><FontIcon Grid.ColumnSpan="2" Glyph="&#xE70F;" FontSize="11" Foreground="#9AA0A6" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,5,-20,0" Visibility="Collapsed"/><FontIcon Grid.ColumnSpan="2" Glyph="&#xE7BA;" FontSize="12" Foreground="#F59E0B" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,22,-21,0" Visibility="Collapsed"/><Border Grid.ColumnSpan="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,-25,0" Padding="3,0,3,1" CornerRadius="3" Background="#7C5CFF" Visibility="Collapsed"><TextBlock Text="AI" FontSize="9" FontWeight="SemiBold" Foreground="White"/></Border></Grid></DataTemplate></ListView.ItemTemplate>
   </ListView>
-  <StackPanel x:Name="EmptyState" Grid.Row="4" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" MaxWidth="620" IsHitTestVisible="False">
+  <StackPanel x:Name="EmptyState" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" MaxWidth="620" IsHitTestVisible="False">
    <FontIcon Glyph="&#xE720;" FontSize="34" Foreground="#9AA0A6"/>
    <TextBlock Text="「開始」を押すと、PCで流れている音声を文字にします" FontSize="17" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap"/>
    <Grid ColumnSpacing="14" RowSpacing="6" HorizontalAlignment="Center">
@@ -180,8 +196,14 @@
     <FontIcon Grid.Row="3" Glyph="&#xE8E5;" FontSize="15" Foreground="#9AA0A6"/><TextBlock Grid.Row="3" Grid.Column="1" FontSize="13" TextWrapping="Wrap" Text="手元の音声（MP3・M4A・WAV）や動画（MP4・MOVなど）は、この画面にドロップすると文字起こしできます。"/>
    </Grid>
   </StackPanel>
-  <Button x:Name="ResumeHistoryButton" Grid.Row="4" Content="最新へ" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,12" Click="ResumeHistoryClick" ToolTipService.ToolTip="最新の字幕へ移動し、自動スクロールを再開します。"/>
-  <Border x:Name="OwnPane" Grid.Row="4" Visibility="Collapsed" VerticalAlignment="Bottom" CornerRadius="8" Padding="12,8" BorderBrush="#858585" BorderThickness="1">
+  <Button x:Name="ResumeHistoryButton" Grid.Row="1" Content="最新へ" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,12" Click="ResumeHistoryClick" ToolTipService.ToolTip="最新の字幕へ移動し、自動スクロールを再開します。"/>
+    </Grid>
+    <Thumb x:Name="LogGrip" Grid.Row="1" Height="14" Visibility="Collapsed" DragDelta="AssistResizeDrag" DragCompleted="AssistResizeEnd" DoubleTapped="AssistResetSize" AutomationProperties.Name="文字起こしと発話ログの高さ" ToolTipService.ToolTip="上下にドラッグで高さを変更・ダブルクリックで初期位置">
+     <Thumb.Template><ControlTemplate TargetType="Thumb">
+      <Grid Background="Transparent"><Border Background="{ThemeResource TextFillColorSecondaryBrush}" Width="52" Height="4" CornerRadius="2" Opacity=".65"/></Grid>
+     </ControlTemplate></Thumb.Template>
+    </Thumb>
+  <Border x:Name="OwnPane" Grid.Row="2" Visibility="Collapsed" CornerRadius="8" Padding="12,8" BorderBrush="#858585" BorderThickness="1">
    <Grid RowSpacing="5">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
     <Grid ColumnSpacing="12">
@@ -198,12 +220,11 @@
     </ScrollViewer>
    </Grid>
   </Border>
+   </Grid>
+  </Grid>
   <Thumb x:Name="SummaryResizeGrip" Grid.Row="4" Visibility="Collapsed" HorizontalAlignment="Right" Width="8" Margin="0,24,344,24" DragDelta="SummaryResizeDrag" DragCompleted="SummaryResizeCompleted" Opacity=".55" ToolTipService.ToolTip="ドラッグで要約欄の幅を変更" AutomationProperties.Name="要約欄の幅を変更"/>
   <Grid Grid.Row="4" HorizontalAlignment="Right" x:Name="SupportArea">
-   <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-   <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-   <Border x:Name="AssistPane" Visibility="Collapsed" BorderBrush="#858585" BorderThickness="1" CornerRadius="8" Padding="12,10,6,10" AutomationProperties.Name="Live Assist"/>
-  <Border x:Name="SummaryPane" Grid.Column="1" Visibility="Collapsed" HorizontalAlignment="Right" Width="340" Background="#2B2B2B" BorderBrush="#858585" BorderThickness="1" CornerRadius="8" Padding="12,10,8,10" AutomationProperties.Name="AI要約">
+  <Border x:Name="SummaryPane" Visibility="Collapsed" HorizontalAlignment="Right" Width="340" Background="#2B2B2B" BorderBrush="#858585" BorderThickness="1" CornerRadius="8" Padding="12,10,8,10" AutomationProperties.Name="AI要約">
    <Grid RowSpacing="8">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

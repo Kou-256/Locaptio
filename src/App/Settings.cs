@@ -120,6 +120,9 @@ public sealed class Settings
         return view;
     }
     /// <summary>Width of the summary pane beside the transcript (pixels at 100%).</summary>
+    public double AssistAnswerShare { get; set; } = .60;
+    public double AssistPlaybackShare { get; set; } = .53;
+    public double AssistAnswerSize { get; set; } = 26;
     public double SummaryPaneWidth { get; set; } = 340;
     /// <summary>System-wide shortcut that toggles <see cref="KeepOnTop"/>: "ctrl-alt-t", "ctrl-shift-t", "ctrl-alt-f12" or "none".</summary>
     public string KeepOnTopHotkey { get; set; } = "ctrl-alt-t";
