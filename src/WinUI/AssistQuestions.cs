@@ -38,9 +38,26 @@ internal static class AssistQuestions
         return result.ToArray();
     }
 
+    internal static string ToJson(IEnumerable<AssistPair> rows) => JsonSerializer.Serialize(Validate(rows),
+        new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+
+    internal static string ToCsv(IEnumerable<AssistPair> rows)
+    {
+        static string Quote(string value)
+        {
+            // Spreadsheet applications can interpret untrusted cells as formulas.
+            if (value.TrimStart().FirstOrDefault() is '=' or '+' or '-' or '@') value = "'" + value;
+            return "\"" + value.Replace("\"", "\"\"") + "\"";
+        }
+        return "質問,回答\r\n" + string.Join("\r\n", Validate(rows).Select(p => $"{Quote(p.Question)},{Quote(p.Answer)}"));
+    }
+
     internal static AssistPair[] Import(string path)
     {
         if (new FileInfo(path).Length > 16_000_000) throw new InvalidDataException("ファイルは16 MB以内です");
+        if (Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase))
+            return Validate(JsonSerializer.Deserialize<AssistPair[]>(File.ReadAllText(path),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? []);
         var rows = Path.GetExtension(path).Equals(".xlsx", StringComparison.OrdinalIgnoreCase) ?
             Workbook(path) : Csv(path);
         var data = rows.Where(p => !(string.IsNullOrWhiteSpace(p.Question) && string.IsNullOrWhiteSpace(p.Answer))).ToList();

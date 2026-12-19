@@ -82,7 +82,25 @@ public sealed partial class MainWindow
             Page("Q&A セット");
             var row = Row();
             Button(row, "＋ 新規登録", () => Begin(null), true);
+            Button(row, "インポート", async () =>
+            {
+                int page = version;
+                try
+                {
+                    var picker = new FileOpenPicker(owner.AppWindow.Id);
+                    foreach (var ext in new[] { ".json", ".csv", ".xlsx" }) picker.FileTypeFilter.Add(ext);
+                    if (await picker.PickSingleFileAsync() is not { } file) return;
+                    var imported = await Task.Run(() => AssistQuestions.Import(file.Path));
+                    if (page != version) return;
+                    editing = null; items = imported.ToList(); index = 0;
+                    name = Path.GetFileNameWithoutExtension(file.Path);
+                    source = ""; optimize = fallback = false;
+                    Basic();
+                }
+                catch (Exception ex) { status("読み込み失敗 • " + ex.Message); }
+            });
             Button(row, "戻る", cancel);
+            Text("質問と回答の2列（CSV・Excel）、または Question と Answer の JSON 配列。取り込み後に内容を確認できます。");
             if (library.QuestionSets.Count == 0) Text("想定質問と回答を登録すると、会話中に近い質問の回答を表示します。");
             foreach (var set in library.QuestionSets.OrderByDescending(s => s.Updated))
             {
@@ -92,6 +110,21 @@ public sealed partial class MainWindow
                 var buttons = Row();
                 Button(buttons, "選択", () => choose(set), true);
                 Button(buttons, "編集", () => Begin(set));
+                Button(buttons, "エクスポート", async () =>
+                {
+                    try
+                    {
+                        var picker = new FileSavePicker(owner.AppWindow.Id) { SuggestedFileName = "LiveAssist-QA.json" };
+                        picker.FileTypeChoices.Add("JSON", new List<string> { ".json" });
+                        picker.FileTypeChoices.Add("CSV", new List<string> { ".csv" });
+                        if (await picker.PickSaveFileAsync() is not { } file) return;
+                        bool csv = Path.GetExtension(file.Path).Equals(".csv", StringComparison.OrdinalIgnoreCase);
+                        await File.WriteAllTextAsync(file.Path, csv ? AssistQuestions.ToCsv(set.Items) : AssistQuestions.ToJson(set.Items),
+                            new System.Text.UTF8Encoding(csv));
+                        status("質問と回答を書き出しました");
+                    }
+                    catch (Exception ex) { status("書き出し失敗 • " + ex.Message); }
+                });
                 Button(buttons, "削除", () =>
                 {
                     Page("「" + set.Name + "」を削除しますか？");
@@ -138,20 +171,20 @@ public sealed partial class MainWindow
             Page("2 / 4　元データ");
             Text($"{name}　{items.Count} 件");
             Button(panel, items.Count > 0 ? "質問と回答を編集" : "手動で入力", Review, true);
-            Button(panel, "Excel・CSV を追加", async () =>
+            Button(panel, "Excel・CSV・JSON を追加", async () =>
             {
                 int page = version;
                 try
                 {
                     var picker = new FileOpenPicker(owner.AppWindow.Id);
-                    picker.FileTypeFilter.Add(".xlsx"); picker.FileTypeFilter.Add(".csv");
+                    picker.FileTypeFilter.Add(".xlsx"); picker.FileTypeFilter.Add(".csv"); picker.FileTypeFilter.Add(".json");
                     if (await picker.PickSingleFileAsync() is not { } file) return;
                     var imported = await Task.Run(() => AssistQuestions.Import(file.Path));
                     if (page != version) return;
                     Append(imported);
                 }
                 catch (InvalidDataException ex) { status(ex.Message); }
-                catch { status("読込失敗。Excel または UTF-8 CSV の質問・回答列を確認してください"); }
+                catch { status("読込失敗。Excel・UTF-8 CSVの質問と回答の列、またはJSONの形式を確認してください"); }
             });
             Text("先頭シートの A 列に質問、B 列に回答を入力します。見出し行は省略できます。");
             Button(panel, "文章・資料をローカルAIで整理", Prepare);
