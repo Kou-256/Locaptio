@@ -61,6 +61,8 @@ with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Handler)
     focused = dict(config, Modes=["回答"], Grounded=True, Trigger="question", Base="", Model="local")
     notice = dict(event, English="あらかじめご了承ください。ビデオは常時オフでご参加ください。")
     assert not run(sys.argv[1], tmp, focused, [notice])
+    custom = run(sys.argv[1], tmp, dict(focused, SessionInstruction="最初に要点を話す", PreviewOnly=True), [event])
+    assert "最初に要点を話す" in custom[-1]["Text"]
     general = dict(focused, Grounded=False)
     for docs in [[], config["Docs"]]:
         answer = run(sys.argv[1], tmp, dict(general, Docs=docs), [notice, event])
