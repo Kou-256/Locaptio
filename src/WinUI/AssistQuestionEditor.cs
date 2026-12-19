@@ -277,7 +277,7 @@ public sealed partial class MainWindow
             Text($"{name}　{items.Count} 件");
             var format = new ComboBox { Height = AssistControlHeight, ItemsSource = new[] { "登録した原文を表示", "AIで話し言葉に調整" }, SelectedIndex = optimize ? 1 : 0 };
             panel.Children.Add(format);
-            var missing = new CheckBox { Content = "未一致時は関連するQ&AからAIで補完", IsChecked = fallback };
+            var missing = AssistCheck("未一致時は関連するQ&AからAIで補完", fallback);
             panel.Children.Add(missing);
             Text("補完オフなら未一致の質問には何も表示しません。AI利用時はモデルを選んでください。");
             void ReadSettings() { optimize = format.SelectedIndex == 1; fallback = missing.IsChecked == true; }

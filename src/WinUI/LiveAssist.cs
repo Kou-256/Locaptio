@@ -28,6 +28,17 @@ public sealed partial class MainWindow
         return normalized is "" or "AI回答例" or "AI解答例" or "回答例" or "解答例" or "回答" or "AI回答" or "根拠不足" or "例えば";
     }
 
+    private CheckBox AssistCheck(string label, bool initial = false)
+    {
+        var box = new CheckBox { Content = label, MinWidth = 0, IsThreeState = false, IsChecked = initial,
+            Template = (ControlTemplate)Root.Resources["AssistCheckTemplate"] };
+        void Refresh() => box.Tag = box.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        box.Checked += (_, _) => Refresh();
+        box.Unchecked += (_, _) => Refresh();
+        Refresh();
+        return box;
+    }
+
     private const double AssistControlHeight = 36;
     private static void AddAssistField(StackPanel panel, Control field, string title)
     {
@@ -562,7 +573,7 @@ public sealed partial class MainWindow
             var row = Row(settingsPanel);
             foreach (var mode in group.Split(' '))
             {
-                var cb = new CheckBox { Content = mode, MinWidth = 0, IsChecked = mode == "回答" };
+                var cb = AssistCheck(mode, mode == "回答");
                 cb.Click += (_, _) => { Stop(); modeDescription.Text = string.Join(" ・ ", Modes()); };
                 checks.Add(cb); row.Children.Add(cb);
             }
@@ -700,7 +711,7 @@ public sealed partial class MainWindow
             }
             catch { state.Text = "モデル一覧を取得できません。手入力できます"; }
         });
-        var consent = new CheckBox { Content = "発話・履歴・関連資料の API 送信が許可されています" };
+        var consent = AssistCheck("発話・履歴・関連資料の API 送信が許可されています");
         settingsPanel.Children.Add(consent);
         bool grounded = false;
         provider.SelectionChanged += (_, _) =>
@@ -714,7 +725,7 @@ public sealed partial class MainWindow
         };
         url.TextChanged += (_, _) => { Stop(); available.Visibility = Visibility.Collapsed; key.Password = ""; consent.IsChecked = false; };
         consent.Unchecked += (_, _) => Stop();
-        var preview = new CheckBox { Content = "送信内容のプレビューのみ（通信・推論なし）" };
+        var preview = AssistCheck("送信内容のプレビューのみ（通信・推論なし）");
         settingsPanel.Children.Add(preview);
         preview.Click += (_, _) => Stop();
         var options = Box(settingsPanel, "詳細設定 • 単価は100万トークン当たり、Budget は月間上限（0で無効）", lib.Options, 260);

@@ -26,7 +26,7 @@ public sealed class AssistIcon : Grid
         UpdateColor();
     }
 
-    private void UpdateColor() => glyph.Stroke = new SolidColorBrush(ActualTheme == ElementTheme.Light
+    private void UpdateColor() => glyph.Stroke = new SolidColorBrush(kind == "scroll" ? Microsoft.UI.Colors.White : ActualTheme == ElementTheme.Light
         ? Windows.UI.Color.FromArgb(255, 18, 91, 143) : Windows.UI.Color.FromArgb(255, 135, 211, 255));
 
     internal bool HasPath => glyph.Data is not null;
@@ -38,6 +38,7 @@ public sealed class AssistIcon : Grid
         {
             if (string.IsNullOrEmpty(value) || !value.All(char.IsAsciiLetterLower)) return;
             kind = value;
+            UpdateColor();
             if (!paths.TryGetValue(value, out var data))
             {
                 var file = Path.Combine(AppContext.BaseDirectory, "Assets", "Icons", $"assist-{value}.svg");
