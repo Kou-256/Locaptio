@@ -2,13 +2,13 @@
  <Grid x:Name="Root" AllowDrop="True" DragOver="AudioDragOver" Drop="AudioDrop" RequestedTheme="Dark" Background="#363636" Padding="12" RowSpacing="6">
   <Grid.Resources>
    <DataTemplate x:Key="AssistEngineItem">
-    <StackPanel Orientation="Horizontal" Spacing="7">
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="7">
      <local:AssistIcon Kind="engine"/>
      <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
     </StackPanel>
    </DataTemplate>
    <DataTemplate x:Key="AssistPresetItem">
-    <StackPanel Orientation="Horizontal" Spacing="7">
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="7">
      <local:AssistIcon Kind="preset"/>
      <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
     </StackPanel>

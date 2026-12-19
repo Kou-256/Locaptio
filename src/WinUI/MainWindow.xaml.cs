@@ -1324,7 +1324,7 @@ public sealed partial class MainWindow : Window
             };
             content.Children.Add(checkUpdates); content.Children.Add(settingsUpdateNotice);
             Section("Live Assist", "本体の「Live Assist」で質問検知、資料参照、AI回答と利用量を管理します。");
-            var assistButton = new Button { Content = "Live Assist を開く" };
+            var assistButton = AssistButton("Live Assist を開く");
             assistButton.Click += (_, e) => { window.Close(); AssistClick(this, e); };
             content.Children.Add(assistButton);
             Section("診断", "問題が起きたときの処理時間や実行デバイスを表示します。");

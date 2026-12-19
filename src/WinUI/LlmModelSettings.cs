@@ -17,20 +17,20 @@ public sealed partial class MainWindow
 
     private void AddLlmModelSettings(StackPanel content, Window owner)
     {
-        content.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "ローカルLLMのモデル（AI補正・文脈翻訳・AI要約・Live Assist）", Margin = new Thickness(0, 8, 0, 0) });
+        content.Children.Add(new TextBlock { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Text = "ローカルLLMのモデル（AI補正・文脈翻訳・AI要約・Live Assist）", Margin = new Thickness(0, 8, 0, 0) });
         string Label(LocalLlmModel m, string folder) => $"{m.Name}（約{m.Gigabytes:0.#}GB）— {m.Use}" + (folder.Length > 0 && m.IsDownloaded(folder) ? "　✓ダウンロード済み" : "");
         var models = LocalLlmModels.All;
         bool refreshing = false;
-        var selector = new DownwardSelector { ButtonHeight = AssistControlHeight, OwnerWindow = owner, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var selector = new DownwardSelector(new AssistIcon { Kind = "engine" }) { ButtonHeight = AssistControlHeight, OwnerWindow = owner, HorizontalAlignment = HorizontalAlignment.Stretch };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(selector, "ローカルLLMのモデル");
-        var explanation = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 22 };
-        var state = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+        var explanation = new TextBlock { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, LineHeight = 22 };
+        var state = new TextBlock { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
         var download = AssistButton("このモデルを今ダウンロード");
         var cancel = AssistButton("中止"); cancel.IsEnabled = false;
         var progress = new ProgressBar { Maximum = 100, Visibility = Visibility.Collapsed };
-        var custom = new TextBox { Text = settings.LlmModelPath, PlaceholderText = "例: D:\\models\\my-model.gguf", Header = "使用するGGUFファイル" };
+        var custom = new TextBox { Text = settings.LlmModelPath, PlaceholderText = "例: D:\\models\\my-model.gguf" };
         var browse = AssistButton("GGUFファイルを選択…");
-        var customPanel = new StackPanel { Spacing = 6 }; customPanel.Children.Add(custom); customPanel.Children.Add(browse);
+        var customPanel = new StackPanel { Spacing = 6 }; AddAssistField(customPanel, custom, "使用するGGUFファイル"); browse.HorizontalAlignment = HorizontalAlignment.Center; customPanel.Children.Add(browse);
         CancellationTokenSource? stop = null;
         owner.Closed += (_, _) => stop?.Cancel();
 
@@ -55,7 +55,7 @@ public sealed partial class MainWindow
             download.Visibility = chosen is null ? Visibility.Collapsed : Visibility.Visible;
             if (stop is not null) return;
             bool there = chosen is not null && folder.Length > 0 && chosen.IsDownloaded(folder);
-            download.Content = there ? "ダウンロード済み" : "このモデルを今ダウンロード"; download.IsEnabled = !there && folder.Length > 0;
+            SetAssistContent(download, there ? "ダウンロード済み" : "このモデルを今ダウンロード"); download.IsEnabled = !there && folder.Length > 0;
             state.Text = chosen is null
                 ? (File.Exists(settings.LlmModelPath) ? "指定したGGUFファイルを使います。" : "GGUFファイルを指定してください。指定がない間は Qwen3 4B を使います。")
                 : folder.Length == 0 ? "「保存先・録音」でモデル・推論環境のフォルダーを指定すると、ダウンロードできます。"
@@ -108,9 +108,9 @@ public sealed partial class MainWindow
 
         Refresh();
         content.Children.Add(selector); content.Children.Add(explanation); content.Children.Add(state);
-        var actions = new ToolbarPanel(); actions.Children.Add(download); actions.Children.Add(cancel);
+        var actions = new ToolbarPanel { HorizontalAlignment = HorizontalAlignment.Center }; actions.Children.Add(download); actions.Children.Add(cancel);
         content.Children.Add(actions); content.Children.Add(progress); content.Children.Add(customPanel);
-        content.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Text =
-            "選択は自動保存され、本体のAI機能と共有されます。使用中の場合は文字起こしを停止し、再開後にLive Assistの「適用」を押してください。" });
+        content.Children.Add(new TextBlock { TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, FontSize = 12, Text =
+            "選択は自動保存され、本体のAI機能と共有されます。使用中の場合は文字起こしを停止し、再開後にLive Assist設定の「適用」を押してください。" });
     }
 }

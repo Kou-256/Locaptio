@@ -54,9 +54,9 @@ public sealed partial class MainWindow
         }
         TextBox Field(string header, string value, int height = 0)
         {
-            var box = new TextBox { Header = header, AcceptsReturn = height > 0, Text = value,
+            var box = new TextBox { AcceptsReturn = height > 0, Text = value,
                 TextWrapping = TextWrapping.Wrap, MaxHeight = height == 0 ? 80 : height, MinHeight = height > 0 ? 88 : 0 };
-            panel.Children.Add(box);
+            AddAssistField(panel, box, header);
             return box;
         }
         void Commit(List<AssistSet> next)

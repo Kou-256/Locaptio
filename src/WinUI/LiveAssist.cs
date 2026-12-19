@@ -29,11 +29,79 @@ public sealed partial class MainWindow
     }
 
     private const double AssistControlHeight = 36;
-    private static Button AssistButton(string text) => new()
+    private static void AddAssistField(StackPanel panel, Control field, string title)
     {
-        Content = text, Height = AssistControlHeight, MinWidth = 0,
-        Padding = new Thickness(10, 0, 10, 0), VerticalContentAlignment = VerticalAlignment.Center
-    };
+        // 見出しだけ中央に置き、入力中のカーソルと本文の左端は固定する。
+        var heading = new TextBlock { Text = title, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap };
+        heading.SetBinding(UIElement.VisibilityProperty, new Microsoft.UI.Xaml.Data.Binding
+            { Source = field, Path = new PropertyPath("Visibility"), Mode = Microsoft.UI.Xaml.Data.BindingMode.OneWay });
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLabeledBy(field, heading);
+        panel.Children.Add(heading);
+        panel.Children.Add(field);
+    }
+
+    private static Button AssistButton(string text)
+    {
+        var button = new Button { Height = AssistControlHeight, MinWidth = 0, Padding = new Thickness(6, 0, 6, 0) };
+        SetAssistContent(button, text);
+        return button;
+    }
+
+    private static string AssistName(Button button) => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(button);
+
+    // アイコンと文字列を同じ領域で中央に配置。状態切替時も読み上げ名を同期する。
+    private static void SetAssistContent(ContentControl button, string text)
+    {
+        if (button.Content is Grid && Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(button) == text) return;
+        string kind = text switch
+        {
+            "開始" or "会話開始" or "手動実行" => "play",
+            "停止" or "中止" or "練習を終了" => "stop",
+            "×" or "閉じる" or "キャンセル" or "Q&Aを解除" or "プロンプトを解除" => "close",
+            "設定" or "表示設定へ" => "settings",
+            "回答小窓" => "window",
+            "クリア" => "clear",
+            "コピー" => "copy",
+            "固定" => "pin",
+            "解除" or "再生成" => "refresh",
+            "自動送り" => "scroll",
+            "Live Assist を開く" or "Q&A" or "Q&A ▾" or "セット変更" or "AI面接" or "この質問に回答" => "qa",
+            "モデル選択" or "既存ローカル LLM を事前に読み込む" or "接続テスト" => "engine",
+            "資料を管理" or "資料を開く" or "GGUFファイルを選択…" => "folder",
+            "キー" => "key",
+            "資料を追加" or "＋ 追加" or "＋ 新規登録" or "追加・同名更新" => "add",
+            "選択" or "適用" or "プロンプトを適用" or "ダウンロード済み" => "check",
+            "次の質問" or "次へ" => "next",
+            "前の質問" => "prev",
+            "一覧へ" or "モデル一覧" => "list",
+            "入力・根拠" or "回答を確認" => "read",
+            "セッション一覧" => "history",
+            "インポート" or "ファイル読込" or "このモデルを今ダウンロード" or "プリセットを取り込む" or "Excel・CSV・JSON を追加" => "download",
+            "エクスポート" or "回答済みをQ&Aに書き出す" or "プリセットを書き出す" => "upload",
+            _ when text.Contains("削除") || text == "除外" => "delete",
+            _ when text.Contains("保存") => "save",
+            _ when text.StartsWith("以前の回答") => "history",
+            _ when text.StartsWith("資料回答") || text.StartsWith("✓ 資料回答") => "docs",
+            _ when text.StartsWith("プロンプト") => "prompt",
+            _ when text.StartsWith("モード") => "preset",
+            _ when text.StartsWith("回答の操作") => "list",
+            _ => "edit"
+        };
+        button.HorizontalContentAlignment = HorizontalAlignment.Center;
+        button.VerticalContentAlignment = VerticalAlignment.Center;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, text);
+        var icon = new AssistIcon { Kind = kind, VerticalAlignment = VerticalAlignment.Center };
+        if (text == "×") { button.Content = icon; return; }
+        var group = new Grid { ColumnSpacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
+        group.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        group.ColumnDefinitions.Add(new());
+        group.Children.Add(icon);
+        var label = new TextBlock { Text = text.Replace("＋ ", ""), VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        Grid.SetColumn(label, 1);
+        group.Children.Add(label);
+        button.Content = group;
+    }
 
     private void CloseAssistEditors()
     {
@@ -149,9 +217,9 @@ public sealed partial class MainWindow
         }
         TextBox Box(StackPanel panel, string title, string value = "", int height = 0)
         {
-            var box = new TextBox { Header = title, AcceptsReturn = height > 0, Text = value,
+            var box = new TextBox { AcceptsReturn = height > 0, Text = value,
                 TextWrapping = TextWrapping.Wrap, MaxHeight = height > 0 ? height : 80 };
-            panel.Children.Add(box); return box;
+            AddAssistField(panel, box, title); return box;
         }
         ComboBox Choice(Panel panel, params string[] values)
         {
@@ -204,7 +272,8 @@ public sealed partial class MainWindow
             if (assistPopup != null) popupScroll.ChangeView(null, 0, null, true);
         }
         var auto = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
-            { HorizontalAlignment = HorizontalAlignment.Center, Content = "自動送り", IsChecked = lib.AutoScroll, Height = tabHeight };
+            { HorizontalAlignment = HorizontalAlignment.Center, IsChecked = lib.AutoScroll, Height = tabHeight };
+        SetAssistContent(auto, "自動送り");
         popupTools.Children.Add(auto);
         void SaveReading()
         {
@@ -285,7 +354,7 @@ public sealed partial class MainWindow
         {
             compactAnswer?.Invoke(false);
             if (activeSelection?.Tag is true) activeSelection.Visibility = Visibility.Visible;
-            if (runToggle != null) runToggle.Content = "開始";
+            if (runToggle != null) SetAssistContent(runToggle, "開始");
             assistWorker?.Dispose(); assistWorker = null; assistPractice = false; assistTesting = false; resetAssist = null; state.Text = "停止中";
         }
         stopAssist = Stop;
@@ -293,12 +362,12 @@ public sealed partial class MainWindow
         header.ColumnDefinitions.Add(new());
         header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         top.Children.Add(header);
-        var titleBar = new ToolbarPanel { Columns = 4, CellMinimum = 80 };
+        var titleBar = new ToolbarPanel { Columns = 4, CellMinimum = 100 };
         header.Children.Add(titleBar);
         var title = new TextBlock { Text = "Live Assist", FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, Height = AssistControlHeight, Padding = new Thickness(0, 6, 0, 0),
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         titleBar.Children.Add(title);
-        var close = new Button { Content = new FontIcon { Glyph = "\uE711", FontSize = 12 }, HorizontalAlignment = HorizontalAlignment.Right,
+        var close = new Button { Content = new AssistIcon { Kind = "close" }, HorizontalAlignment = HorizontalAlignment.Right,
             Width = AssistControlHeight, Height = AssistControlHeight, VerticalAlignment = VerticalAlignment.Top,
             HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
             Padding = new Thickness(0), Background = null, BorderThickness = new Thickness(0) };
@@ -315,7 +384,7 @@ public sealed partial class MainWindow
         var actions = titleBar;
         top.Children.Add(state);
         var quick = new ToolbarPanel { Columns = 3 };
-        var secondary = new ToolbarPanel { Columns = 2 };
+        var secondary = new ToolbarPanel { Columns = 2, CellMinimum = 166 };
         body.Children.Add(secondary);
         var optional = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
         var expand = AssistButton("モード・資料・履歴 ▾");
@@ -325,7 +394,7 @@ public sealed partial class MainWindow
         {
             bool open = optional.Visibility == Visibility.Collapsed;
             optional.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-            expand.Content = open ? "モード・資料・履歴 ▴" : "モード・資料・履歴 ▾";
+            SetAssistContent(expand, open ? "モード・資料・履歴 ▴" : "モード・資料・履歴 ▾");
         };
         body.Children.Add(optional);
         optional.Children.Add(quick);
@@ -353,24 +422,11 @@ public sealed partial class MainWindow
         selection.Children.Add(practiceQuestion);
         var practiceRow = Row(selection);
         Action? openSets = null;
-        TextBlock TabIcon(Button button, string icon)
-        {
-            button.Height = tabHeight;
-            button.Padding = new Thickness(5, 0, 5, 0);
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-            row.Children.Add(new AssistIcon { Kind = icon });
-            var label = new TextBlock { Text = (string)button.Content, VerticalAlignment = VerticalAlignment.Center };
-            row.Children.Add(label);
-            button.Content = row;
-            return label;
-        }
         var qaButton = Add(quick, "Q&A", () => openSets?.Invoke());
-        var qaLabel = TabIcon(qaButton, "qa");
         bool promptOnly = false;
         Action? openPrompt = null;
         var promptButton = Add(quick, "プロンプト", () => openPrompt?.Invoke());
         promptButton.MinWidth = 116;
-        var promptLabel = TabIcon(promptButton, "prompt");
         var setup = AssistButton("設定");
         setup.HorizontalAlignment = HorizontalAlignment.Stretch;
         ToolTipService.SetToolTip(setup, "モード詳細・接続・参考資料");
@@ -419,7 +475,6 @@ public sealed partial class MainWindow
             ShowEditor("ローカルLLM", modelPanel);
         }
         var modelButton = Add(quick, "モデル選択", OpenModels);
-        TabIcon(modelButton, "engine");
         ToolTipService.SetToolTip(modelButton, "ローカル LLM のモデルを選択・準備");
         var presetRow = Row(settingsPanel);
         const string generalPreset = "AI回答";
@@ -518,8 +573,8 @@ public sealed partial class MainWindow
         });
         var url = Box(settingsPanel, "API Base URL");
         var model = Box(settingsPanel, "モデル ID");
-        var key = new PasswordBox { Header = "API キー（保存を押した場合のみ Windows で暗号化）" };
-        settingsPanel.Children.Add(key);
+        var key = new PasswordBox();
+        AddAssistField(settingsPanel, key, "API キー（保存を押した場合のみ Windows で暗号化）");
         var credentials = Row(settingsPanel);
         // Base URL ごとに分離し、キーを別の接続先へ自動的に引き継がない。
         async Task CredentialAsync(string operation)
@@ -613,7 +668,7 @@ public sealed partial class MainWindow
                 item.Visibility = older && !showEarlier ? Visibility.Collapsed : Visibility.Visible;
             }
             earlier.Visibility = previous > 0 ? Visibility.Visible : Visibility.Collapsed;
-            earlier.Content = showEarlier ? "以前の回答を隠す" : $"以前の回答を表示（{previous}件）";
+            SetAssistContent(earlier, showEarlier ? "以前の回答を隠す" : $"以前の回答を表示（{previous}件）");
         }
         earlier.Click += (_, _) => { showEarlier = !showEarlier; RefreshCards(); };
         var historyStatus = Label("質問・回答をこのPCに自動保存 • 最新80件");
@@ -651,7 +706,7 @@ public sealed partial class MainWindow
             {
                 bool show = row.Visibility == Visibility.Collapsed;
                 row.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-                toggle.Content = show ? "回答の操作 ▴" : "回答の操作 ▾";
+                SetAssistContent(toggle, show ? "回答の操作 ▴" : "回答の操作 ▾");
             };
             return row;
         }
@@ -664,7 +719,7 @@ public sealed partial class MainWindow
                 bool pin = !pinned.Contains(id);
                 if (pin && pinned.Count >= 20) { state.Text = "固定できるのは20件までです"; return; }
                 if (pin) pinned.Add(id); else pinned.Remove(id);
-                button.Content = pin ? "解除" : "固定";
+                SetAssistContent(button, pin ? "解除" : "固定");
                 int index = pin ? 0 : pinned.Count;
                 if (results.Children.IndexOf(card) != index)
                 {
@@ -735,12 +790,11 @@ public sealed partial class MainWindow
         docMode.HorizontalAlignment = HorizontalAlignment.Stretch;
         docTools.Children.Add(docMode);
         docMode.MinWidth = 0;
-        var docLabel = TabIcon(docMode, "docs");
         void SetGrounded(bool value)
         {
             Stop();
             grounded = value;
-            docLabel.Text = (value ? "✓ " : "") + $"資料回答 {lib.Docs.Count(d => d.Enabled)}";
+            SetAssistContent(docMode, (value ? "✓ " : "") + $"資料回答 {lib.Docs.Count(d => d.Enabled)}");
             if (value && provider.SelectedIndex == 0) provider.SelectedIndex = 1;
             presets.IsEnabled = !value && provider.SelectedIndex != 0;
             modeDescription.Text = value ? "資料回答 • 質問だけを検出し、参照する資料から回答します" : string.Join(" ・ ", Modes());
@@ -769,7 +823,7 @@ public sealed partial class MainWindow
         documents.Children.Add(enabled);
         void ListDocs()
         {
-            docLabel.Text = (grounded ? "✓ " : "") + $"資料回答 {lib.Docs.Count(d => d.Enabled)}";
+            SetAssistContent(docMode, (grounded ? "✓ " : "") + $"資料回答 {lib.Docs.Count(d => d.Enabled)}");
             docs.ItemsSource = lib.Docs.Where(d => (d.Profile + d.Name + d.Text).Contains(filter.Text, StringComparison.OrdinalIgnoreCase))
             .Select(d => (d.Enabled ? "✓ " : "– ") + d.Profile + " / " + d.Name).ToArray();
         }
@@ -1114,7 +1168,7 @@ public sealed partial class MainWindow
             }), msg => DispatcherQueue.TryEnqueue(() => { if (assistWorker == worker) state.Text = msg; }));
             assistPractice = coaching;
             assistTesting = test; assistWorker = worker; worker.Start();
-            if (!test && runToggle != null) runToggle.Content = "停止";
+            if (!test && runToggle != null) SetAssistContent(runToggle, "停止");
             resetAssist = test ? Stop : () => { try { Start(); } catch { Stop(); } };
             state.Text = label + (contextual ? " • 文脈判定" : "") + (useDocs ? " • 資料回答 • 質問を待機中" : " • 確定発話を待機中");
             if (contextual || autoAnswer && provider.SelectedIndex == 1 && !dry) _ = WarmAsync();
@@ -1138,7 +1192,6 @@ public sealed partial class MainWindow
         foreach (var field in new[] { format, level, lines }) field.SelectionChanged += (_, _) => Stop();
         key.PasswordChanged += (_, _) => Stop();
         var changeSet = Add(actions, "Q&A ▾", () => openSets?.Invoke());
-        TabIcon(changeSet, "qa");
         changeSet.Visibility = Visibility.Collapsed;
         ToolTipService.SetToolTip(changeSet, "Q&A セット変更");
         var apply = runToggle = Add(actions, "開始", () => { if (assistWorker == null) Start(); else Stop(); });
@@ -1189,10 +1242,10 @@ public sealed partial class MainWindow
             promptOnly = false;
             custom.Visibility = Visibility.Visible;
             promptButton.Visibility = set == null ? Visibility.Visible : Visibility.Collapsed;
-            promptLabel.Text = "プロンプト";
+            SetAssistContent(promptButton, "プロンプト");
             selection.Visibility = set == null ? Visibility.Collapsed : Visibility.Visible;
             chosen.Text = practice ? $"AI面接　{set!.Name}" : set == null ? "" : $"{set.Name}　{set.Description}";
-            qaLabel.Text = set == null ? "Q&A" : "セット変更";
+            SetAssistContent(qaButton, set == null ? "Q&A" : "セット変更");
             ToolTipService.SetToolTip(qaButton, "Q&A を登録・選択");
             duration.IsEnabled = practice || set is not { NeedsAI: false };
             provider.Visibility = !practice && set is { NeedsAI: false } ? Visibility.Collapsed : Visibility.Visible;
@@ -1231,7 +1284,7 @@ public sealed partial class MainWindow
             duration.IsEnabled = false;
             docTools.Visibility = custom.Visibility = Visibility.Collapsed;
             presets.IsEnabled = false;
-            promptLabel.Text = "プロンプト ✓";
+            SetAssistContent(promptButton, "プロンプト ✓");
             if (provider.SelectedIndex == 0) provider.SelectedIndex = 1;
             modeDescription.Text = "プロンプトモード • 入力したプロンプトだけを適用します";
             Start();
@@ -1442,6 +1495,10 @@ public sealed partial class MainWindow
                 ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)expandPeer.GetPattern(
                     Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
                 await Task.Delay(180);
+                host.Background = CaptionWindow.SurfaceBrush(settings.MainView());
+                await Task.Delay(100);
+                await CaptureElementAsync(host, Path.Combine(root, "artifacts", "assist-expanded.png"));
+                host.Background = background;
                 bool tabs = qaButton.ActualHeight == tabHeight && promptButton.ActualHeight == tabHeight && provider.ActualHeight == tabHeight
                     && new FrameworkElement[] { qaButton, promptButton, provider }.All(tab =>
                         Descendant<AssistIcon>(tab) is { ActualWidth: 18, ActualHeight: 18, HasPath: true });
@@ -1450,6 +1507,13 @@ public sealed partial class MainWindow
                 bool aligned = Math.Abs(corner.X + close.ActualWidth - header.ActualWidth) < 1 && Math.Abs(corner.Y) < 1 &&
                     actions.Children.Concat(tools.Children).Append(close).OfType<Button>()
                         .Where(b => b.Visibility == Visibility.Visible).All(b => b.ActualHeight == AssistControlHeight);
+                foreach (var b in actions.Children.Concat(secondary.Children).Concat(quick.Children).Concat(docTools.Children)
+                    .OfType<Button>().Where(b => b.Visibility == Visibility.Visible))
+                {
+                    if (b.Content is not Grid group || group.Children[0] is not AssistIcon { HasPath: true }) { aligned = false; break; }
+                    var left = group.TransformToVisual(b).TransformPoint(default).X;
+                    aligned &= Math.Abs(left + group.ActualWidth / 2 - b.ActualWidth / 2) <= 1;
+                }
                 report += $"\naligned={aligned}";
                 pass &= tabs && aligned;
                 // 開閉前・開閉中・選択後で、描画位置と入力対象がずれないことを確認する。
@@ -1517,7 +1581,7 @@ public sealed partial class MainWindow
                     {
                         await Task.Delay(100);
                         var b = manager.Children.OfType<Button>().Concat(manager.Children.OfType<Panel>()
-                            .SelectMany(p => p.Children.OfType<Button>())).First(x => (string)x.Content == title);
+                            .SelectMany(p => p.Children.OfType<Button>())).First(x => AssistName(x) == title);
                         var peer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(b);
                         ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer.GetPattern(
                             Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
@@ -1663,12 +1727,12 @@ public sealed partial class MainWindow
                         await Task.Delay(120);
                         scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
                         await Task.Delay(100);
-                        var toggle = card.Children.OfType<Button>().Single(b => b.Content as string == "回答の操作 ▾");
+                        var toggle = card.Children.OfType<Button>().Single(b => AssistName(b) == "回答の操作 ▾");
                         var togglePeer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(toggle);
                         ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)togglePeer.GetPattern(
                             Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
                         await Task.Delay(150);
-                        var button = card.Children.OfType<Panel>().SelectMany(p => p.Children.OfType<Button>()).Single(b => b.Content as string == "固定");
+                        var button = card.Children.OfType<Panel>().SelectMany(p => p.Children.OfType<Button>()).Single(b => AssistName(b) == "固定");
                         if (button.ActualHeight <= 0) return false;
                         button.Focus(FocusState.Programmatic);
                         var peer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button);
