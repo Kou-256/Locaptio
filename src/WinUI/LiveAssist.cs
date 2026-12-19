@@ -67,9 +67,9 @@ public sealed partial class MainWindow
             "自動送り" => "scroll",
             "Live Assist を開く" or "Q&A" or "Q&A ▾" or "セット変更" or "AI面接" or "この質問に回答" => "qa",
             "モデル選択" or "既存ローカル LLM を事前に読み込む" or "接続テスト" => "engine",
-            "資料を管理" or "資料を開く" or "GGUFファイルを選択…" => "folder",
+            "フォルダを追加" or "資料を管理" or "資料を開く" or "GGUFファイルを選択…" => "folder",
             "キー" => "key",
-            "資料を追加" or "＋ 追加" or "＋ 新規登録" or "追加・同名更新" => "add",
+            "セッションを作成" or "新規入力" or "資料を追加" or "＋ 追加" or "＋ 新規登録" or "追加・同名更新" => "add",
             "選択" or "適用" or "プロンプトを適用" or "ダウンロード済み" => "check",
             "次の質問" or "次へ" => "next",
             "前の質問" => "prev",
@@ -175,6 +175,7 @@ public sealed partial class MainWindow
         try { lib = !isolated && File.Exists(file) ? JsonSerializer.Deserialize<AssistLibrary>(File.ReadAllText(file))! : new(); }
         catch { Status("assist.json を読み込めません"); return; }
         if (lib?.Docs == null || lib.Presets == null) { Status("Live Assist 設定エラー"); return; }
+        lib.InitializeSessions();
         var host = new Grid { RowSpacing = 8 };
         host.RowDefinitions.Add(new() { Height = GridLength.Auto });
         host.RowDefinitions.Add(new());
@@ -455,10 +456,23 @@ public sealed partial class MainWindow
         body.Children.Add(optional);
         optional.Children.Add(quick);
         AssistSet? selectedSet = null;
+        var documents = new StackPanel { Spacing = 8 };
+        // 設定の行と見出しは左端に揃え、ボタン内のアイコンと文字は中央に保つ。
+        static void AlignSettings(Panel section)
+        {
+            foreach (var child in section.Children)
+            {
+                if (child is TextBlock label) label.TextAlignment = TextAlignment.Left;
+                if (child is FrameworkElement { HorizontalAlignment: HorizontalAlignment.Center } element)
+                    element.HorizontalAlignment = HorizontalAlignment.Left;
+                if (child is Panel group) AlignSettings(group);
+            }
+        }
         var manager = new StackPanel { Spacing = 10, Visibility = Visibility.Collapsed };
         Window ShowEditor(string title, StackPanel panel)
         {
-            var editor = assistEditors.GetValueOrDefault(panel) ?? AssistSettingsWindow(title, panel, 560);
+            if (panel == settingsPanel || panel == documents) AlignSettings(panel);
+            var editor = assistEditors.GetValueOrDefault(panel) ?? AssistSettingsWindow(title, panel, panel == documents ? 720 : 560);
             if (editor.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } presenter)
                 presenter.Restore();
             editor.Activate();
@@ -838,6 +852,12 @@ public sealed partial class MainWindow
             catch { historyStatus.Text = "前回の履歴を読み込めませんでした"; }
         }
         var docTools = new ToolbarPanel { Columns = 3 };
+        string? lastCandidateSession = null;
+        var sessionRow = Row(optional);
+        var sessionPicker = Choice(sessionRow);
+        sessionPicker.Width = 245;
+        sessionPicker.PlaceholderText = "資料セッション";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sessionPicker, "資料セッション");
         optional.Children.Add(docTools);
         var docMode = AssistButton("資料回答");
         docMode.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -847,7 +867,7 @@ public sealed partial class MainWindow
         {
             Stop();
             grounded = value;
-            SetAssistContent(docMode, (value ? "✓ " : "") + $"資料回答 {lib.Docs.Count(d => d.Enabled)}");
+            SetAssistContent(docMode, (value ? "✓ " : "") + $"資料回答 {lib.References().Count()}");
             if (value && provider.SelectedIndex == 0) provider.SelectedIndex = 1;
             presets.IsEnabled = !value && provider.SelectedIndex != 0;
             modeDescription.Text = value ? "資料回答 • 質問だけを検出し、参照する資料から回答します" : string.Join(" ・ ", Modes());
@@ -865,82 +885,212 @@ public sealed partial class MainWindow
             }
             try { StartWithLastQuestion(); } catch { state.Text = "詳細設定を確認してください"; }
         };
-        var documents = new StackPanel { Spacing = 8 };
-        var filter = Box(documents, "参考資料を検索 • 有効な資料はプロファイルをまたいで検索対象になります");
+        documents.Children.Add(Label("資料セッション  •  選択した企業・話題の資料だけを参照します"));
+        var sessionChoice = Choice(documents);
+        sessionChoice.HorizontalAlignment = HorizontalAlignment.Stretch;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sessionChoice, "資料セッション");
+        var createRow = Row(documents);
+        var newName = new TextBox { Width = 245, Height = tabHeight, MaxLength = 80, PlaceholderText = "企業名・面接名・話題など" };
+        createRow.Children.Add(newName);
+        var docStatus = Label("PDF・Word・PowerPoint・テキストなど。サブフォルダを含み、同じ相対パスの資料は更新します。");
+        var importRow = Row(documents);
+        documents.Children.Add(docStatus);
+        var filter = new TextBox { PlaceholderText = "資料名・本文を検索" };
+        documents.Children.Add(filter);
         var docs = Choice(documents);
-        docs.MaxWidth = 500;
-        var profile = Box(documents, "プロファイル", "共通");
-        var docName = Box(documents, "資料名");
-        var content = Box(documents, "本文 • ローカルに平文保存", "", 200);
-        var enabled = new CheckBox { Content = "参照する", IsChecked = true };
+        docs.HorizontalAlignment = HorizontalAlignment.Stretch;
+        docs.PlaceholderText = "資料を選択してプレビュー";
+        var docName = new TextBox { PlaceholderText = "資料名" };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(docName, "資料名");
+        documents.Children.Add(docName);
+        var content = Box(documents, "本文プレビュー・編集（このPCに平文保存）", "", 240);
+        content.MinHeight = 125;
+        var enabled = new CheckBox { Content = "回答に使用する", IsChecked = true };
         documents.Children.Add(enabled);
-        void ListDocs()
+        var moveRow = new ToolbarPanel();
+        var destination = Choice(moveRow);
+        destination.Width = 220;
+        destination.PlaceholderText = "移動先のセッション";
+        void RefreshDestinations()
         {
-            SetAssistContent(docMode, (grounded ? "✓ " : "") + $"資料回答 {lib.Docs.Count(d => d.Enabled)}");
-            docs.ItemsSource = lib.Docs.Where(d => (d.Profile + d.Name + d.Text).Contains(filter.Text, StringComparison.OrdinalIgnoreCase))
-            .Select(d => (d.Enabled ? "✓ " : "– ") + d.Profile + " / " + d.Name).ToArray();
+            destination.ItemsSource = lib.ReferenceSessions.Where(s => s != lib.ActiveSession).ToArray();
+            destination.SelectedIndex = -1;
+            moveRow.Visibility = lib.ReferenceSessions.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         }
-        AssistDoc? Selected() => lib.Docs.Where(d => (d.Profile + d.Name + d.Text).Contains(filter.Text, StringComparison.OrdinalIgnoreCase)).ElementAtOrDefault(docs.SelectedIndex);
+        AssistDoc[] visibleDocs = [];
+        bool syncing = false;
+        AssistDoc? Selected() => visibleDocs.ElementAtOrDefault(docs.SelectedIndex);
+        void PreviewDocument()
+        {
+            var d = Selected();
+            docName.Text = d?.Name ?? "";
+            content.Text = d?.Text ?? "";
+            enabled.IsChecked = d?.Enabled ?? true;
+        }
+        void ListDocs(string? focus = null)
+        {
+            syncing = true;
+            try
+            {
+                RefreshDestinations();
+                var sessionsList = lib.ReferenceSessions.ToArray();
+                sessionPicker.ItemsSource = sessionsList.Select(s => "資料  •  " + s).ToArray();
+                sessionChoice.ItemsSource = sessionsList;
+                sessionPicker.SelectedIndex = sessionChoice.SelectedIndex = lib.ReferenceSessions.IndexOf(lib.ActiveSession);
+                SetAssistContent(docMode, (grounded ? "✓ " : "") + $"資料回答 {lib.References().Count()}");
+                visibleDocs = lib.Docs.Where(d => d.Profile == lib.ActiveSession &&
+                    (d.Name + " " + d.Text).Contains(filter.Text, StringComparison.OrdinalIgnoreCase)).ToArray();
+                docs.ItemsSource = visibleDocs.Select(d => $"{(d.Enabled ? "✓" : "–")} {d.Name}  •  {d.Text.Length:N0}字").ToArray();
+                docs.SelectedIndex = visibleDocs.Length == 0 ? -1 : Math.Max(0, Array.FindIndex(visibleDocs, d => d.Name == focus));
+                PreviewDocument();
+            }
+            finally { syncing = false; }
+        }
+        bool importing = false;
+        void UpdateLibrary(string session, List<AssistDoc> next, string? focus = null)
+        {
+            var previous = lib.ActiveSession;
+            bool changed = previous != session;
+            bool running = assistWorker != null && !assistTesting;
+            var old = lib.Docs;
+            bool created = !lib.ReferenceSessions.Contains(session);
+            if (created) lib.ReferenceSessions.Add(session);
+            lib.ActiveSession = session;
+            lib.Docs = next;
+            try
+            {
+                if (lib.References().Sum(d => (long)d.Text.Length) > 5_000_000)
+                    throw new InvalidDataException("参照資料の合計が500万字を超えています。セッションを分けてください。");
+                Save();
+            }
+            catch (Exception ex)
+            {
+                lib.ActiveSession = previous;
+                lib.Docs = old;
+                if (created) lib.ReferenceSessions.Remove(session);
+                ListDocs();
+                docStatus.Text = ex is InvalidDataException ? ex.Message : "保存できませんでした。保存先を確認してください。";
+                return;
+            }
+            if (changed) { lastCandidateSession = null; lastPlayback = ""; }
+            if (selectedSet == null && !promptOnly)
+            {
+                SetGrounded(HasReferences());
+                if (provider.SelectedIndex >= 2) consent.IsChecked = false;
+                else if (running) Start();
+            }
+            if (changed) ResetPopup();
+            filter.Text = "";
+            ListDocs(focus);
+            docStatus.Text = $"{session}  •  参照中 {lib.References().Count()} 件";
+            if (provider.SelectedIndex >= 2) docStatus.Text += "  •  API送信許可を再確認してください";
+        }
+        void SwitchSession(ComboBox box)
+        {
+            if (syncing || box.SelectedIndex < 0) return;
+            string name = lib.ReferenceSessions[box.SelectedIndex];
+            if (name != lib.ActiveSession) UpdateLibrary(name, lib.Docs);
+        }
+        sessionPicker.SelectionChanged += (_, _) => SwitchSession(sessionPicker);
+        sessionChoice.SelectionChanged += (_, _) => SwitchSession(sessionChoice);
+        Add(createRow, "セッションを作成", () =>
+        {
+            string name = newName.Text.Trim();
+            if (name.Length == 0 || lib.ReferenceSessions.Contains(name, StringComparer.OrdinalIgnoreCase))
+            { docStatus.Text = "新しいセッション名を入力してください"; return; }
+            UpdateLibrary(name, lib.Docs);
+            if (lib.ActiveSession == name) newName.Text = "";
+        });
+        docs.SelectionChanged += (_, _) => { if (!syncing) PreviewDocument(); };
+        filter.TextChanged += (_, _) => { if (!syncing) ListDocs(Selected()?.Name); };
         ListDocs();
-        var importDocs = Add(docTools, "資料を追加", async () =>
+        void OpenDocuments() => ShowEditor("資料管理", documents);
+        async Task ImportDocuments(bool folder, bool fromMain)
         {
+            if (importing) return;
+            importing = true;
+            var session = lib.ActiveSession;
             try
             {
-                var picker = new FileOpenPicker(AppWindow.Id);
-                foreach (var ext in ".pdf .docx .txt .md".Split(' ')) picker.FileTypeFilter.Add(ext);
-                var items = await picker.PickMultipleFilesAsync();
-                if (items == null || items.Count == 0) return;
-                var paths = items.Select(item => item.Path).ToArray();
-                state.Text = "資料を読み込み中…";
-                var added = await Task.Run(() => paths.Select(path => new AssistDoc("面接", Path.GetFileName(path), AssistLibrary.Extract(path), true)).ToArray());
-                if (closing || selectedSet != null || promptOnly) return;
-                Stop();
-                foreach (var doc in added)
+                var owner = fromMain ? AppWindow.Id : assistEditors[documents].AppWindow.Id;
+                string? directory = null;
+                string[] paths = [];
+                if (folder)
                 {
-                    lib.Docs.RemoveAll(d => d.Profile == doc.Profile && d.Name == doc.Name);
-                    lib.Docs.Add(doc);
+                    var picker = new FolderPicker(owner) { Title = $"「{session}」に追加するフォルダ（サブフォルダを含む）" };
+                    if (await picker.PickSingleFolderAsync() is not { } item) return;
+                    directory = item.Path;
                 }
-                Save(); ListDocs();
-                SetGrounded(true);
-                if (provider.SelectedIndex >= 2) { consent.IsChecked = false; Details(true); state.Text = "追加した資料の送信先と許可を確認して適用してください"; }
-                else StartWithLastQuestion();
+                else
+                {
+                    var picker = new FileOpenPicker(owner);
+                    foreach (var ext in AssistLibrary.Extensions) picker.FileTypeFilter.Add(ext);
+                    var files = await picker.PickMultipleFilesAsync();
+                    if (files == null || files.Count == 0) return;
+                    paths = files.Select(i => i.Path).ToArray();
+                }
+                docStatus.Text = state.Text = $"「{session}」に資料を読み込み中…";
+                var batch = await Task.Run(() => directory != null ? AssistLibrary.ReadFolder(session, directory)
+                    : AssistLibrary.ReadDocuments(session, paths));
+                if (closing) return;
+                if (lib.ActiveSession != session) { docStatus.Text = state.Text = "セッションが変わったため取り込みを中止しました"; return; }
+                if (fromMain) OpenDocuments();
+                int updated = 0;
+                var next = lib.Docs.ToList();
+                foreach (var doc in batch.Items)
+                {
+                    int index = next.FindIndex(d => d.Profile == session && d.Name == doc.Name);
+                    if (index < 0) next.Add(doc);
+                    else { next[index] = doc with { Enabled = next[index].Enabled }; updated++; }
+                }
+                if (batch.Items.Count > 0)
+                {
+                    UpdateLibrary(session, next, batch.Items[0].Name);
+                    if (lib.Docs != next) { state.Text = docStatus.Text; return; }
+                    docStatus.Text = $"追加 {batch.Items.Count - updated} 件  •  更新 {updated} 件  •  一覧から本文を確認できます";
+                }
+                else docStatus.Text = "読み込める資料がありませんでした";
+                if (batch.Errors.Count > 0) docStatus.Text += $"  •  未読込 {batch.Errors.Count} 件（{string.Join("、", batch.Errors.Take(3))}）";
+                state.Text = docStatus.Text;
             }
-            catch { state.Text = "資料を追加できません。画像PDF・文字コード・サイズや保存先を確認してください"; }
-        });
-        importDocs.Height = tabHeight;
-        ToolTipService.SetToolTip(importDocs, "PDF・Word（.docx）・テキストを複数選択。端末に平文保存し、面接の同名資料を更新します");
-        Add(docTools, "資料を管理", () => ShowEditor("資料管理", documents)).Height = tabHeight;
-        filter.TextChanged += (_, _) => ListDocs();
-        docs.SelectionChanged += (_, _) =>
-        {
-            if (Selected() is not { } d) return;
-            profile.Text = d.Profile; docName.Text = d.Name; content.Text = d.Text; enabled.IsChecked = d.Enabled;
-        };
+            catch { state.Text = docStatus.Text = "資料を読み込めませんでした。ファイルとアクセス権を確認してください。"; }
+            finally { importing = false; }
+        }
+        Add(docTools, "資料を追加", async () => await ImportDocuments(false, true));
+        Add(docTools, "資料を管理", OpenDocuments);
+        Add(importRow, "資料を追加", async () => await ImportDocuments(false, false));
+        Add(importRow, "フォルダを追加", async () => await ImportDocuments(true, false));
+        Add(importRow, "新規入力", () => { docs.SelectedIndex = -1; PreviewDocument(); docName.Focus(FocusState.Programmatic); });
         var docRow = Row(documents);
-        Add(docRow, "ファイル読込", async () =>
-        {
-            try
-            {
-                var picker = new FileOpenPicker(assistEditors[documents].AppWindow.Id);
-                foreach (var ext in ".txt .md .csv .json .pdf .docx .pptx".Split(' ')) picker.FileTypeFilter.Add(ext);
-                if (await picker.PickSingleFileAsync() is not { } item) return;
-                var text = await Task.Run(() => AssistLibrary.Extract(item.Path));
-                docName.Text = Path.GetFileName(item.Path); content.Text = text;
-            }
-            catch { state.Text = "抽出できません。画像PDF・文字コード・サイズを確認してください"; }
-        });
         Add(docRow, "追加・同名更新", () =>
         {
-            Stop();
-            if (string.IsNullOrWhiteSpace(docName.Text) || string.IsNullOrWhiteSpace(content.Text)) return;
-            bool hadDocs = HasReferences();
-            lib.Docs.RemoveAll(d => d.Profile == profile.Text && d.Name == docName.Text);
-            lib.Docs.Add(new(profile.Text, docName.Text, content.Text, enabled.IsChecked == true)); Save();
-            if (provider.SelectedIndex >= 2) consent.IsChecked = false;
-            if (selectedSet == null && !promptOnly && hadDocs != HasReferences()) SetGrounded(HasReferences());
-            ListDocs();
+            if (string.IsNullOrWhiteSpace(docName.Text) || string.IsNullOrWhiteSpace(content.Text))
+            { docStatus.Text = "資料名と本文を入力してください"; return; }
+            var name = docName.Text.Trim();
+            var next = lib.Docs.Where(d => d.Profile != lib.ActiveSession || d.Name != name).ToList();
+            next.Add(new(lib.ActiveSession, name, content.Text, enabled.IsChecked == true));
+            UpdateLibrary(lib.ActiveSession, next, name);
         });
-        Add(docRow, "選択を削除", () => { Stop(); if (Selected() is { } d) { lib.Docs.Remove(d); Save(); if (grounded && !HasReferences()) SetGrounded(false); ListDocs(); content.Text = docName.Text = ""; } });
+        Add(docRow, "選択を削除", () =>
+        {
+            if (Selected() is not { } d) return;
+            var next = lib.Docs.ToList();
+            next.Remove(d);
+            UpdateLibrary(lib.ActiveSession, next);
+        });
+
+        documents.Children.Add(moveRow);
+        Add(moveRow, "選択資料を移動", () =>
+        {
+            if (Selected() is not { } doc || destination.SelectedItem is not string target)
+            { docStatus.Text = "資料と移動先を選択してください"; return; }
+            if (lib.Docs.Any(d => d.Profile == target && d.Name == doc.Name))
+            { docStatus.Text = "移動先に同名の資料があります"; return; }
+            var next = lib.Docs.ToList();
+            next[next.IndexOf(doc)] = doc with { Profile = target };
+            UpdateLibrary(lib.ActiveSession, next);
+            if (lib.Docs == next) docStatus.Text = $"「{target}」に移動しました";
+        });
 
         async Task ExportAsync(string extension, string text)
         {
@@ -973,7 +1123,7 @@ public sealed partial class MainWindow
             // 明示的に資料回答へ切り替えた場合のみ、直近の未回答の質問を端末で処理する。
             var last = CurrentHistory().FirstOrDefault(h => !h.Pinned) ?? CurrentHistory().FirstOrDefault();
             Start();
-            if (grounded && provider.SelectedIndex == 1 && preview.IsChecked != true && last is { Status: "質問候補" })
+            if (lastCandidateSession == lib.ActiveSession && grounded && provider.SelectedIndex == 1 && preview.IsChecked != true && last is { Status: "質問候補" })
                 assistWorker?.Post(new(--manualId, 1, last.Question, true, 0, 0, "ja", false, false, DateTime.Now.ToString("HH:mm:ss"), true, false));
         }
         void Start(bool test = false, bool retain = false)
@@ -1043,7 +1193,7 @@ public sealed partial class MainWindow
             config["Model"] = dry ? "送信なし" : remote ? model.Text.Trim() : provider.SelectedIndex == 1 ? Path.GetFileName(LlmModelFile) : "";
             config["Base"] = remote ? url.Text.Trim() : "";
             config["Key"] = remote ? key.Password : "";
-            config["Docs"] = JsonSerializer.SerializeToNode(lib.Docs.Where(d => !general && d.Enabled &&
+            config["Docs"] = JsonSerializer.SerializeToNode(lib.References().Where(d => !general &&
                 (modes.Any(m => m is "回答" or "整合性" or "用語") || !string.IsNullOrWhiteSpace(instruction))).Select(d => new { Name = d.Profile + "/" + d.Name, d.Text }));
             if (set != null)
             {
@@ -1063,6 +1213,7 @@ public sealed partial class MainWindow
             if (config.ToJsonString().Length > 30_000_000) { state.Text = "参照資料が多すぎます"; return; }
             if (!retain && cards.Count > 0) Restore(CurrentHistory());
             string label = originalOnly ? $"{set!.Name} • 端末内" : dry ? "プレビュー" : remote ? model.Text + " • " + url.Text : provider.Text;
+            if (useDocs) label += " • " + lib.ActiveSession;
             if (general) label += " • AI回答（資料なし）";
             string practicePrompt = coaching ? practiceQuestion.Text : "";
             AssistWorker worker = null!;
@@ -1109,6 +1260,7 @@ public sealed partial class MainWindow
                     && r.Status != "生成中")
                 {
                     bool candidate = (r.Model is "ルール" or "文脈判定") && r.Text.StartsWith("質問候補");
+                    lastCandidateSession = candidate ? lib.ActiveSession : null;
                     string questionText = candidate ? r.Text["質問候補".Length..].Trim() : e.English;
                     string savedAnswer = (r.Status == "完了" || incomplete) && !candidate ? r.Text : "";
                     entries[e.Id] = new(questionText, savedAnswer, e.Time, candidate ? "質問候補" : incomplete ? "未完" : savedAnswer.Length == 0 ? "未回答" : fallback ? "AI回答例" : "回答", pinned.Contains(e.Id));
@@ -1276,7 +1428,7 @@ public sealed partial class MainWindow
             selectedSet = set;
             if (set == null && provider.SelectedIndex >= 2) consent.IsChecked = false;
             SetGrounded(set == null && HasReferences()); ListDocs();
-            docTools.Visibility = set == null ? Visibility.Visible : Visibility.Collapsed;
+            sessionRow.Visibility = docTools.Visibility = set == null ? Visibility.Visible : Visibility.Collapsed;
             practice = interview && set != null;
             practiceIndex = 0;
             practiceRow.Visibility = practiceQuestion.Visibility = practice ? Visibility.Visible : Visibility.Collapsed;
@@ -1332,7 +1484,7 @@ public sealed partial class MainWindow
             releasePrompt.Visibility = Visibility.Visible;
             promptOnly = true;
             duration.IsEnabled = false;
-            docTools.Visibility = custom.Visibility = Visibility.Collapsed;
+            sessionRow.Visibility = docTools.Visibility = custom.Visibility = Visibility.Collapsed;
             presets.IsEnabled = false;
             SetAssistContent(promptButton, "プロンプト ✓");
             if (provider.SelectedIndex == 0) provider.SelectedIndex = 1;
@@ -1475,7 +1627,7 @@ public sealed partial class MainWindow
                 try { Start(); } catch { state.Text = "設定を確認し、開始・適用を押してください"; }
             }
         };
-        bool HasReferences() => lib.Docs.Any(d => d.Enabled && !string.IsNullOrWhiteSpace(d.Text));
+        bool HasReferences() => lib.References().Any();
         void ChooseDefault()
         {
             provider.SelectedIndex = File.Exists(LlmModelFile) ? 1 : 0;
@@ -1661,7 +1813,38 @@ public sealed partial class MainWindow
                     await Task.Delay(250);
                     await CaptureElementAsync((FrameworkElement)assistEditors[settingsPanel].Content, Path.Combine(root, "artifacts", "assist-alignment.png"));
                     editors &= settingsPanel.XamlRoot != null && settingsPanel.XamlRoot != Root.XamlRoot;
-                    ShowEditor("資料管理", documents);
+                    bool settingsLeft = popupTools.HorizontalAlignment == HorizontalAlignment.Left &&
+                        detailsActions.HorizontalAlignment == HorizontalAlignment.Left && modeDescription.TextAlignment == TextAlignment.Left;
+                    var folder = Path.Combine(root, "artifacts", "assist-import-test", Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(Path.Combine(folder, "研究"));
+                    File.WriteAllText(Path.Combine(folder, "概要.txt"), "A社の志望動機です。");
+                    File.WriteAllText(Path.Combine(folder, "研究", "概要.txt"), "研究内容の説明です。");
+                    File.WriteAllText(Path.Combine(folder, "空.txt"), "");
+                    File.WriteAllText(Path.Combine(folder, "対象外.bin"), "除外");
+                    var batch = AssistLibrary.ReadFolder("A社", folder);
+                    bool sessionsOk = batch.Items.Count == 2 && batch.Errors.Count == 1 &&
+                        batch.Items.Select(d => d.Name).Distinct().Count() == 2;
+                    var legacy = new AssistLibrary { Docs = batch.Items.ToList() };
+                    legacy.InitializeSessions();
+                    sessionsOk &= legacy.ActiveSession == "A社" && legacy.References().Count() == 2;
+                    UpdateLibrary("A社", batch.Items, "概要.txt");
+                    var combined = lib.Docs.ToList();
+                    combined.Add(new("B社", "概要.txt", "B社専用の資料", true));
+                    combined.Add(new("B社", "除外", "無効な資料", false));
+                    UpdateLibrary("B社", combined);
+                    sessionsOk &= lib.References().Single().Text == "B社専用の資料" && content.Text == "B社専用の資料";
+                    sessionPicker.SelectedIndex = lib.ReferenceSessions.IndexOf("A社");
+                    sessionsOk &= lib.References().Count() == 2 && lib.References().All(d => d.Profile == "A社");
+                    docs.SelectedIndex = Array.FindIndex(visibleDocs, d => d.Name == "概要.txt");
+                    var reloaded = JsonSerializer.Deserialize<AssistLibrary>(File.ReadAllText(file))!;
+                    sessionsOk &= reloaded.ActiveSession == "A社" && content.Text == "A社の志望動機です。";
+                    var docWindow = ShowEditor("資料管理", documents);
+                    await Task.Delay(250);
+                    await CaptureElementAsync((FrameworkElement)docWindow.Content, Path.Combine(root, "artifacts", "assist-documents.png"));
+                    sessionChoice.SelectedIndex = 0;
+                    sessionsOk &= !HasReferences() && content.Text == "";
+                    report += $"\nsettingsLeft={settingsLeft} sessions={sessionsOk}";
+                    pass &= sessionsOk && settingsLeft;
                     OpenModels();
                     await Task.Delay(250);
                     bool Ordered(params StackPanel[] panels)
@@ -1815,6 +1998,8 @@ public sealed partial class MainWindow
                     pass &= pinOk && restoredPin;
                     report += $"\npin={pinOk} restoredPin={restoredPin}";
                     Restore(originals); Persist();
+                    lib.ActiveSession = "研究";
+                    lib.ReferenceSessions.Add("研究");
                     lib.Docs.Add(new("研究", "概要", "ベイズ最適化を採用し、試行回数を30%削減しました。", true));
                     ChooseDefault();
                     pass &= grounded;

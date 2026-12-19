@@ -9,6 +9,56 @@ internal sealed class AssistLibrary
 {
     public List<AssistSet> QuestionSets { get; set; } = [];
     public List<AssistDoc> Docs { get; set; } = [];
+    public List<string> ReferenceSessions { get; set; } = [];
+    public string ActiveSession { get; set; } = "";
+
+    // 旧版のプロファイルをそのままセッションに移行し、複数社の資料を混ぜない。
+    public void InitializeSessions()
+    {
+        for (int i = 0; i < Docs.Count; i++)
+            if (string.IsNullOrWhiteSpace(Docs[i].Profile)) Docs[i] = Docs[i] with { Profile = "共通" };
+        ReferenceSessions = (ReferenceSessions ?? []).Concat(Docs.Select(d => d.Profile))
+            .Where(s => !string.IsNullOrWhiteSpace(s)).Distinct().ToList();
+        if (ReferenceSessions.Count == 0) ReferenceSessions.Add("面接");
+        if (!ReferenceSessions.Contains(ActiveSession))
+            ActiveSession = Docs.FirstOrDefault(d => d.Enabled)?.Profile ?? ReferenceSessions[0];
+    }
+
+    public IEnumerable<AssistDoc> References() => Docs.Where(d =>
+        d.Profile == ActiveSession && d.Enabled && !string.IsNullOrWhiteSpace(d.Text));
+
+    public static readonly string[] Extensions = [".pdf", ".docx", ".pptx", ".txt", ".md", ".csv", ".json"];
+
+    internal static (List<AssistDoc> Items, List<string> Errors) ReadDocuments(
+        string session, IEnumerable<string> paths, string? folder = null)
+    {
+        var imported = new List<AssistDoc>();
+        var errors = new List<string>();
+        int characters = 0;
+        foreach (var path in paths)
+        {
+            if (!Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase) ||
+                Path.GetFileName(path).StartsWith("~$")) continue;
+            string name = folder == null ? Path.GetFileName(path) : Path.GetRelativePath(folder, path);
+            try
+            {
+                var text = Extract(path);
+                if (characters + text.Length > 5_000_000) { errors.Add(name + "（合計サイズ上限）"); continue; }
+                characters += text.Length;
+                imported.Add(new(session, name, text, true));
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { errors.Add(name); }
+        }
+        return (imported, errors);
+    }
+
+    internal static (List<AssistDoc> Items, List<string> Errors) ReadFolder(string session, string folder) =>
+        ReadDocuments(session, Directory.EnumerateFiles(folder, "*", new EnumerationOptions
+        {
+            RecurseSubdirectories = true, IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint
+        }), folder);
+
     public Dictionary<string, string[]> Presets { get; set; } = new()
     {
         ["面接練習"] = ["質問","回答","意図","整合性"],
