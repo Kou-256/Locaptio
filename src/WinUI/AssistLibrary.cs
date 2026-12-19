@@ -20,6 +20,7 @@ internal sealed class AssistLibrary
     };
     public Dictionary<string, string> Prompts { get; set; } = new();
     public int AnswerSeconds { get; set; } = 30;
+    public int? PopupTransparency { get; set; }
     public int PopupOpacity { get; set; } = 100;
     public int ScrollSpeed { get; set; } = 24;
     public bool AutoScroll { get; set; } = true;

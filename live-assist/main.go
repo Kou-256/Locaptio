@@ -52,24 +52,31 @@ type Result struct {
 var question = regexp.MustCompile(`(?i)([?？]$|(?:ですか|ますか|でしょうか|ましたか|でしたか|ませんか|なのか|いかがですか|どう思う|とは|教えて|聞かせて|説明して|お聞かせください|お話しください|(?:教えて|聞かせて|話して|説明して|紹介して|回答して|述べて|挙げて|答えて)(?:ください|下さい|いただきたい|ほしい)|(?:自己紹介|自己PR|志望動機|志望理由|研究概要|研究内容|ご説明|ご紹介|ご回答)(?:を|をして|について)?(?:お願いします|ください)|(?:強み|弱み|志望動機|志望理由|研究テーマ|研究内容|長所|短所)は)[。！!]?$|^(?:why|how|where|when|who|what|could you|would you|can you|please (?:tell|explain|describe)|do you|is it)\b)`)
 var announcement = regexp.MustCompile(`(?i)(?:ご了承ください|ご参加ください|お待ちください|よろしくお願いします|(?:ミュート|オフ|オン)にして(?:ください|いただけますか)|(?:声|音声).{0,6}聞こえますか|画面.{0,6}見えますか|can you hear me)[。？！!?]*$`)
 
-var compactJapanese = strings.NewReplacer(" ", "", "　", "", "下さい", "ください", "。", "")
+var compactJapanese = strings.NewReplacer(" ", "", "　", "", "下さい", "ください", "。", "", "、", "", ",", "", "\t", "")
 
 func isQuestion(part string) bool {
 	part = cleanInterviewText(part)
 	compact := compactJapanese.Replace(part)
 	return !announcement.MatchString(part) && !announcement.MatchString(compact) &&
-		(question.MatchString(part) || question.MatchString(compact) || interviewRequest.MatchString(compact) || interviewTopic.MatchString(compact) || isReverseQuestion(compact))
+		(directRequest.MatchString(compact) || question.MatchString(part) || question.MatchString(compact) || interviewRequest.MatchString(compact) || interviewTopic.MatchString(compact) || isReverseQuestion(compact))
 }
 
 var split = regexp.MustCompile(`[^。？！!?\n]+[。？！!?]?`)
 
 func questions(s string) []string {
 	var q []string
+	var previous []Event
 	for _, p := range split.FindAllString(cleanInterviewText(s), -1) {
 		p = cleanInterviewText(p)
 		if isQuestion(p) {
-			q = append(q, strings.TrimSpace(p))
+			q = append(q, completeRequest(p, previous))
+		} else if len(previous) > 0 && splitEnding.MatchString(p) {
+			joined := strings.TrimRight(previous[0].English, "。、 ") + p
+			if !isQuestion(previous[0].English) && isQuestion(joined) {
+				q = append(q, joined)
+			}
 		}
+		previous = []Event{{English: p}}
 	}
 	return q
 }
@@ -150,7 +157,7 @@ func (s *State) accept(e Event, c Config) bool {
 			break
 		}
 	}
-	if len([]rune(n)) < 2 || n == "はい" || n == "えー" || n == "うん" || n == "ええ" || n == s.last && !ok && time.Since(s.at) < 12*time.Second {
+	if len([]rune(n)) < 2 || n == "はい" || n == "えー" || n == "うん" || n == "ええ" || n == s.last && !ok && time.Since(s.at) < 12*time.Second && !directRequest.MatchString(compactJapanese.Replace(e.English)) {
 		return false
 	}
 	s.last = n

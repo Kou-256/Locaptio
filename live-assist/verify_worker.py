@@ -73,6 +73,13 @@ with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Handler)
     context_cfg = dict(focused, Contextual=True, History=3, Docs=[dict(Name="研究概要書", Text="ベイズ最適化で試行回数30%削減")])
     topic = dict(event, English="あなたの研究内容を")
     ask = dict(event, Id=2, English="教えてください。")
+    for turns in ([dict(topic, English="研究内容を教え。"), dict(ask, English="てください。")],
+                  [dict(ask, English="研究内容を。教えてください。")]):
+        responses = run(sys.argv[1], tmp, context_cfg, turns)
+        assert responses[-1]["Status"] == "local"
+        assert responses[-1]["Event"]["English"] == "研究内容を教えてください。"
+    repeated = run(sys.argv[1], tmp, context_cfg, [ask, ask, dict(ask, Id=3)])
+    assert [r["Event"]["Id"] for r in repeated if r["Status"] == "local"] == [2, 3]
     follow = dict(event, Id=3, English="その研究についてもう少し詳しく。")
     sequence = run(sys.argv[1], tmp, context_cfg, [topic, ask, follow, dict(follow, Inferred=True)])
     answers = [r for r in sequence if r["Status"] == "local"]

@@ -240,3 +240,24 @@ func TestInterviewTurns(t *testing.T) {
 		t.Fatal("reverse")
 	}
 }
+
+func TestDirectRequests(t *testing.T) {
+	for _, text := range []string{"教えてください。", "研究を教えて、下さいね。", "おしえて ください。", "強みを教えて頂ければ。", "研究を教え。てください。"} {
+		if len(questions(text)) != 1 {
+			t.Error(text)
+		}
+	}
+	if q := questions("研究の内容を。教えてください。"); len(q) != 1 || q[0] != "研究の内容を教えてください。" {
+		t.Error(q)
+	}
+	if isQuestion("教えてくださいと言われました。") {
+		t.Fatal("reported speech")
+	}
+	var s State
+	for _, id := range []int64{1, 2} {
+		e := Event{Id: id, English: "教えてください。", Final: true}
+		if !s.accept(e, Config{}) || s.accept(e, Config{}) {
+			t.Fatal(id)
+		}
+	}
+}

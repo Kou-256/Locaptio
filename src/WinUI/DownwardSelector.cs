@@ -67,6 +67,7 @@ public sealed class DownwardSelector : UserControl
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         if (icon != null)
         {
+            label.TextAlignment = TextAlignment.Center;
             row.ColumnSpacing = 7;
             row.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = GridLength.Auto });
             row.Children.Add(icon);

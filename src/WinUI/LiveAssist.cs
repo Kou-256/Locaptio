@@ -10,6 +10,10 @@ namespace Locaptio.WinUI;
 
 public sealed partial class MainWindow
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern nint SendMessageW(nint window, uint message, nint wParam, nint lParam);
     private Window? assistPopup;
     private readonly Dictionary<StackPanel, Window> assistEditors = new();
 
@@ -129,10 +133,10 @@ public sealed partial class MainWindow
             }
         };
 
-        TextBlock Label(string s) => new() { Text = s, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        TextBlock Label(string s) => new() { Text = s, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         ToolbarPanel Row(StackPanel panel)
         {
-            var row = new ToolbarPanel();
+            var row = new ToolbarPanel { HorizontalAlignment = HorizontalAlignment.Center };
             panel.Children.Add(row); return row;
         }
         var state = Label("停止中 • 開始前に送信先と資料を確認してください");
@@ -160,17 +164,36 @@ public sealed partial class MainWindow
         var floatingAnswer = Label("質問を待っています");
         floatingAnswer.FontSize = Math.Clamp(settings.AssistAnswerSize, 16, 48);
         floatingAnswer.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
-        var popupBody = new StackPanel { Padding = new Thickness(18), Spacing = 10 };
+        floatingQuestion.IsTextSelectionEnabled = floatingAnswer.IsTextSelectionEnabled = false;
+        var popupBody = new StackPanel { Padding = new Thickness(14, 4, 14, 38), Spacing = 6 };
         popupBody.Children.Add(floatingQuestion);
         popupBody.Children.Add(floatingAnswer);
         var popupScroll = Scroll(popupBody);
-        var popupRoot = new Grid { Background = CaptionWindow.SurfaceBrush(settings.MainView()), RequestedTheme = Root.RequestedTheme };
-        popupRoot.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        popupRoot.RowDefinitions.Add(new());
-        var popupTools = new ToolbarPanel { Margin = new Thickness(10, 5, 10, 6) };
-        popupRoot.Children.Add(popupTools);
-        Grid.SetRow(popupScroll, 1);
+        popupScroll.Padding = new Thickness(0);
+        // 旧版では初期値の不透明度100も自動保存されていた。
+        int transparency = Math.Clamp(lib.PopupTransparency ?? (lib.PopupOpacity == 100 ? 15 : 100 - lib.PopupOpacity), 0, 95);
+        var backgroundBrush = CaptionWindow.BackgroundBrush(settings.MainView(), (100 - transparency) / 100d);
+        var popupRoot = new Grid { Background = backgroundBrush, RequestedTheme = Root.RequestedTheme };
+        var popupTools = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
+        popupTools.Children.Add(Label("回答小窓  •  文字をドラッグして移動"));
         popupRoot.Children.Add(popupScroll);
+        var dismiss = AssistButton("×");
+        dismiss.HorizontalAlignment = HorizontalAlignment.Right;
+        dismiss.VerticalAlignment = VerticalAlignment.Bottom;
+        dismiss.Margin = new Thickness(4);
+        dismiss.MinWidth = dismiss.Width = tabHeight;
+        dismiss.Padding = new Thickness(0);
+        dismiss.Click += (_, _) => assistPopup?.Close();
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(dismiss, "回答小窓を閉じる");
+        popupRoot.Children.Add(dismiss);
+        popupBody.PointerPressed += (_, e) =>
+        {
+            if (assistPopup == null || !e.GetCurrentPoint(popupBody).Properties.IsLeftButtonPressed) return;
+            e.Handled = true;
+            ReleaseCapture();
+            SendMessageW(HandleOf(assistPopup), 0x00A1, 2, 0);
+        };
+        popupRoot.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Escape) assistPopup?.Close(); };
         var glide = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
         long lastTick = 0;
         double targetOffset = 0;
@@ -181,7 +204,7 @@ public sealed partial class MainWindow
             if (assistPopup != null) popupScroll.ChangeView(null, 0, null, true);
         }
         var auto = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
-            { Content = "自動送り", IsChecked = lib.AutoScroll, Height = tabHeight };
+            { HorizontalAlignment = HorizontalAlignment.Center, Content = "自動送り", IsChecked = lib.AutoScroll, Height = tabHeight };
         popupTools.Children.Add(auto);
         void SaveReading()
         {
@@ -190,23 +213,30 @@ public sealed partial class MainWindow
         auto.Click += (_, _) => { lib.AutoScroll = auto.IsChecked == true; SaveReading(); };
         Slider ReadingSlider(string title, int min, int max, int value, int step, Action<int> update)
         {
-            var label = Label(title);
+            string Caption(int n) => $"{title}  {n}" + (title == "透明度" ? "%" : "");
+            var label = Label(Caption(value));
+            label.Width = 145;
             label.VerticalAlignment = VerticalAlignment.Center;
             var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Height = tabHeight };
             group.Children.Add(label);
             popupTools.Children.Add(group);
             var slider = new Slider { Minimum = min, Maximum = max, StepFrequency = step, Value = Math.Clamp(value, min, max),
-                Width = 86, Height = tabHeight, VerticalAlignment = VerticalAlignment.Center };
+                Width = 170, Height = tabHeight, VerticalAlignment = VerticalAlignment.Center };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, title);
-            slider.ValueChanged += (_, e) => update((int)e.NewValue);
+            slider.ValueChanged += (_, e) =>
+            {
+                label.Text = Caption((int)e.NewValue);
+                update((int)e.NewValue);
+                SaveReading();
+            };
             group.Children.Add(slider);
             return slider;
         }
         ReadingSlider("速度", 8, 80, lib.ScrollSpeed, 4, n => lib.ScrollSpeed = n);
-        var opacity = ReadingSlider("透明度", 0, 75, 100 - lib.PopupOpacity, 5, n =>
+        var opacity = ReadingSlider("透明度", 0, 95, transparency, 5, n =>
         {
-            lib.PopupOpacity = 100 - n;
-            if (assistPopup != null) WindowAppearance.SetOpacity(HandleOf(assistPopup), lib.PopupOpacity / 100d);
+            lib.PopupTransparency = n;
+            backgroundBrush.Opacity = (100 - n) / 100d;
         });
         popupScroll.PointerWheelChanged += (_, _) => lastTick = Environment.TickCount64 + 2500;
         glide.Tick += (_, _) =>
@@ -239,20 +269,23 @@ public sealed partial class MainWindow
             assistPopup = popup;
             popup.Closed += (_, _) => { glide.Stop(); popup.Content = null; assistPopup = null; SaveReading(); };
             var presenter = (Microsoft.UI.Windowing.OverlappedPresenter)popup.AppWindow.Presenter;
+            presenter.SetBorderAndTitleBar(true, false);
             presenter.IsAlwaysOnTop = true;
+            popup.SystemBackdrop = new TransparentWindowBackdrop(retainSurface: true);
             double scale = Root.XamlRoot.RasterizationScale;
             popup.AppWindow.Resize(new Windows.Graphics.SizeInt32((int)(480 * scale), (int)(260 * scale)));
             popup.Activate();
-            WindowAppearance.SetOpacity(HandleOf(popup), lib.PopupOpacity / 100d);
             RestartReading();
             glide.Start();
         }
         Action<bool>? compactAnswer = null;
         StackPanel? activeSelection = null;
+        Button? runToggle = null;
         void Stop()
         {
             compactAnswer?.Invoke(false);
             if (activeSelection?.Tag is true) activeSelection.Visibility = Visibility.Visible;
+            if (runToggle != null) runToggle.Content = "開始";
             assistWorker?.Dispose(); assistWorker = null; assistPractice = false; assistTesting = false; resetAssist = null; state.Text = "停止中";
         }
         stopAssist = Stop;
@@ -282,7 +315,20 @@ public sealed partial class MainWindow
         var actions = titleBar;
         top.Children.Add(state);
         var quick = new ToolbarPanel { Columns = 3 };
-        body.Children.Add(quick);
+        var secondary = new ToolbarPanel { Columns = 2 };
+        body.Children.Add(secondary);
+        var optional = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
+        var expand = AssistButton("モード・資料・履歴 ▾");
+        expand.HorizontalAlignment = HorizontalAlignment.Stretch;
+        secondary.Children.Add(expand);
+        expand.Click += (_, _) =>
+        {
+            bool open = optional.Visibility == Visibility.Collapsed;
+            optional.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            expand.Content = open ? "モード・資料・履歴 ▴" : "モード・資料・履歴 ▾";
+        };
+        body.Children.Add(optional);
+        optional.Children.Add(quick);
         AssistSet? selectedSet = null;
         var manager = new StackPanel { Spacing = 10, Visibility = Visibility.Collapsed };
         Window ShowEditor(string title, StackPanel panel)
@@ -325,7 +371,7 @@ public sealed partial class MainWindow
         var promptButton = Add(quick, "プロンプト", () => openPrompt?.Invoke());
         promptButton.MinWidth = 116;
         var promptLabel = TabIcon(promptButton, "prompt");
-        var setup = AssistButton("詳細");
+        var setup = AssistButton("設定");
         setup.HorizontalAlignment = HorizontalAlignment.Stretch;
         ToolTipService.SetToolTip(setup, "モード詳細・接続・参考資料");
         void Details(bool visible)
@@ -594,6 +640,21 @@ public sealed partial class MainWindow
             if (entries.Remove(id)) Persist();
             RefreshCards();
         }
+        ToolbarPanel AnswerActions(StackPanel card)
+        {
+            var toggle = AssistButton("回答の操作 ▾");
+            toggle.HorizontalAlignment = HorizontalAlignment.Center;
+            card.Children.Add(toggle);
+            var row = Row(card);
+            row.Visibility = Visibility.Collapsed;
+            toggle.Click += (_, _) =>
+            {
+                bool show = row.Visibility == Visibility.Collapsed;
+                row.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                toggle.Content = show ? "回答の操作 ▴" : "回答の操作 ▾";
+            };
+            return row;
+        }
         void AddPin(Panel row, long id, StackPanel card)
         {
             var button = AssistButton(pinned.Contains(id) ? "解除" : "固定");
@@ -641,7 +702,7 @@ public sealed partial class MainWindow
                 var text = Label(!MissingAnswer(item.Answer) ? item.Answer : "回答待ち");
                 text.FontSize = Math.Clamp(settings.AssistAnswerSize, 16, 48);
                 card.Children.Add(text);
-                var row = Row(card);
+                var row = AnswerActions(card);
                 Add(row, "この質問に回答", () =>
                 {
                     if (assistWorker == null || assistTesting || assistPractice) { state.Text = "回答モードを選んで適用してください"; return; }
@@ -669,7 +730,7 @@ public sealed partial class MainWindow
             catch { historyStatus.Text = "前回の履歴を読み込めませんでした"; }
         }
         var docTools = new ToolbarPanel { Columns = 3 };
-        body.Children.Insert(body.Children.IndexOf(quick) + 1, docTools);
+        optional.Children.Add(docTools);
         var docMode = AssistButton("資料回答");
         docMode.HorizontalAlignment = HorizontalAlignment.Stretch;
         docTools.Children.Add(docMode);
@@ -687,7 +748,7 @@ public sealed partial class MainWindow
         docMode.Click += (_, _) =>
         {
             SetGrounded(!grounded);
-            if (grounded && !lib.Docs.Any(d => d.Enabled))
+            if (grounded && !HasReferences())
             {
                 SetGrounded(false);
                 if (provider.SelectedIndex == 1 && !File.Exists(LlmModelFile)) provider.SelectedIndex = 0;
@@ -765,10 +826,14 @@ public sealed partial class MainWindow
         {
             Stop();
             if (string.IsNullOrWhiteSpace(docName.Text) || string.IsNullOrWhiteSpace(content.Text)) return;
+            bool hadDocs = HasReferences();
             lib.Docs.RemoveAll(d => d.Profile == profile.Text && d.Name == docName.Text);
-            lib.Docs.Add(new(profile.Text, docName.Text, content.Text, enabled.IsChecked == true)); Save(); ListDocs();
+            lib.Docs.Add(new(profile.Text, docName.Text, content.Text, enabled.IsChecked == true)); Save();
+            if (provider.SelectedIndex >= 2) consent.IsChecked = false;
+            if (selectedSet == null && !promptOnly && hadDocs != HasReferences()) SetGrounded(HasReferences());
+            ListDocs();
         });
-        Add(docRow, "選択を削除", () => { Stop(); if (Selected() is { } d) { lib.Docs.Remove(d); Save(); ListDocs(); content.Text = docName.Text = ""; } });
+        Add(docRow, "選択を削除", () => { Stop(); if (Selected() is { } d) { lib.Docs.Remove(d); Save(); if (grounded && !HasReferences()) SetGrounded(false); ListDocs(); content.Text = docName.Text = ""; } });
 
         async Task ExportAsync(string extension, string text)
         {
@@ -810,7 +875,7 @@ public sealed partial class MainWindow
             if (promptOnly && !test && (provider.SelectedIndex == 0 || string.IsNullOrWhiteSpace(promptText.Text)))
             { state.Text = "AI とプロンプトを選んでください"; return; }
             bool useDocs = grounded && !test && selectedSet == null && !promptOnly;
-            if (useDocs && !lib.Docs.Any(d => d.Enabled)) { SetGrounded(false); useDocs = false; }
+            if (useDocs && !HasReferences()) { SetGrounded(false); useDocs = false; }
             if (useDocs && (provider.SelectedIndex == 0 || provider.SelectedIndex == 1 && !File.Exists(LlmModelFile)))
             {
                 SetGrounded(false); provider.SelectedIndex = 0; Start();
@@ -971,7 +1036,7 @@ public sealed partial class MainWindow
                     evidence.Opacity = .8;
                     card.Children.Add(evidence);
                 }
-                var row = Row(card);
+                var row = AnswerActions(card);
                 Add(row, "コピー", () => { var data = new DataPackage(); data.SetText(r.Text); Clipboard.SetContent(data); });
                 Add(row, "再生成", () =>
                 {
@@ -1049,6 +1114,7 @@ public sealed partial class MainWindow
             }), msg => DispatcherQueue.TryEnqueue(() => { if (assistWorker == worker) state.Text = msg; }));
             assistPractice = coaching;
             assistTesting = test; assistWorker = worker; worker.Start();
+            if (!test && runToggle != null) runToggle.Content = "停止";
             resetAssist = test ? Stop : () => { try { Start(); } catch { Stop(); } };
             state.Text = label + (contextual ? " • 文脈判定" : "") + (useDocs ? " • 資料回答 • 質問を待機中" : " • 確定発話を待機中");
             if (contextual || autoAnswer && provider.SelectedIndex == 1 && !dry) _ = WarmAsync();
@@ -1075,18 +1141,16 @@ public sealed partial class MainWindow
         TabIcon(changeSet, "qa");
         changeSet.Visibility = Visibility.Collapsed;
         ToolTipService.SetToolTip(changeSet, "Q&A セット変更");
-        var apply = Add(actions, "適用", () => Start());
+        var apply = runToggle = Add(actions, "開始", () => { if (assistWorker == null) Start(); else Stop(); });
         compactAnswer = compact =>
         {
             title.Text = compact ? "回答" : "Live Assist";
             apply.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-            setup.Visibility = compact && !setup.IsEnabled ? Visibility.Collapsed : Visibility.Visible;
             changeSet.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
             quick.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         };
-        Add(actions, "停止", Stop);
         actions.Children.Add(setup);
-        ToolTipService.SetToolTip(Add(actions, "回答小窓", TogglePopup), "最前面に表示 • タイトルバーをドラッグして移動、枠でサイズ変更");
+        ToolTipService.SetToolTip(Add(actions, "回答小窓", TogglePopup), "最前面に表示 • 文字をドラッグして移動、枠でサイズ変更");
         void Zoom(double step)
         {
             settings.AssistAnswerSize = Math.Clamp(settings.AssistAnswerSize + step, 16, 48);
@@ -1095,16 +1159,20 @@ public sealed partial class MainWindow
                 if (card.Children.Count > 1 && card.Children[1] is TextBlock text) text.FontSize = settings.AssistAnswerSize;
             if (!isolated) settings.Save();
         }
-        ToolTipService.SetToolTip(Add(actions, "A−", () => Zoom(-2)), "回答の文字を小さくする");
-        ToolTipService.SetToolTip(Add(actions, "A＋", () => Zoom(2)), "回答の文字を大きくする");
-        var manual = Box(body, "手動入力（空欄で直近の発話を使用）");
-        var tools = Row(body);
+        ReadingSlider("回答の文字サイズ", 16, 48, (int)floatingAnswer.FontSize, 2, n => Zoom(n - settings.AssistAnswerSize));
+        var manual = Box(optional, "手動入力（空欄で直近の発話を使用）");
+        var tools = Row(optional);
         var archive = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
+        var releasePrompt = AssistButton("プロンプトを解除");
+        optional.Children.Add(releasePrompt);
+        releasePrompt.Visibility = Visibility.Collapsed;
+        releasePrompt.Click += (_, _) => { CloseEditor(promptPanel); SelectSet(null); Start(); };
         void SelectSet(AssistSet? set, bool interview = false)
         {
             Stop();
             selectedSet = set;
-            grounded = false; ListDocs();
+            if (set == null && provider.SelectedIndex >= 2) consent.IsChecked = false;
+            SetGrounded(set == null && HasReferences()); ListDocs();
             docTools.Visibility = set == null ? Visibility.Visible : Visibility.Collapsed;
             practice = interview && set != null;
             practiceIndex = 0;
@@ -1115,9 +1183,9 @@ public sealed partial class MainWindow
             manager.Visibility = Visibility.Collapsed;
             manager.Children.Clear();
             quick.Visibility = manual.Visibility = tools.Visibility = Visibility.Visible;
-            setup.IsEnabled = practice || set is not { NeedsAI: false };
             apply.IsEnabled = true;
             selection.Tag = set != null;
+            releasePrompt.Visibility = Visibility.Collapsed;
             promptOnly = false;
             custom.Visibility = Visibility.Visible;
             promptButton.Visibility = set == null ? Visibility.Visible : Visibility.Collapsed;
@@ -1130,11 +1198,11 @@ public sealed partial class MainWindow
             provider.Visibility = !practice && set is { NeedsAI: false } ? Visibility.Collapsed : Visibility.Visible;
             modelButton.Visibility = provider.Visibility;
             presets.Visibility = set == null ? Visibility.Visible : Visibility.Collapsed;
-            presets.IsEnabled = set == null && provider.SelectedIndex != 0;
+            presets.IsEnabled = !grounded && set == null && provider.SelectedIndex != 0;
             Restore(CurrentHistory());
             manual.Text = "";
             if ((set?.NeedsAI == true || practice) && provider.SelectedIndex == 0) provider.SelectedIndex = 1;
-            state.Text = practice ? "AI面接 • 適用後に質問へ回答してください" : set == null ? "通常モード • 適用で再開" : "Q&A • 適用で待機、会話開始で文字起こし";
+            state.Text = practice ? "AI面接 • 開始後に質問へ回答してください" : set == null ? "開始で再開" : "Q&A • 開始で待機、会話開始で文字起こし";
         }
         TextBlock EditorStatus()
         {
@@ -1144,13 +1212,12 @@ public sealed partial class MainWindow
             return message;
         }
         documents.Children.Add(EditorStatus());
-        Add(documents, "閉じる", () => CloseEditor(documents));
         settingsPanel.Children.Insert(0, EditorStatus());
-        var detailsActions = new ToolbarPanel();
+        var detailsActions = new ToolbarPanel { HorizontalAlignment = HorizontalAlignment.Center };
         settingsPanel.Children.Insert(1, detailsActions);
         Add(detailsActions, "適用", () => { Start(); if (assistWorker != null) Details(false); });
         Add(detailsActions, "資料を管理", () => ShowEditor("資料管理", documents));
-        Add(detailsActions, "閉じる", () => Details(false));
+        settingsPanel.Children.Insert(2, popupTools);
         promptPanel.Children.Add(EditorStatus());
         var promptActions = Row(promptPanel);
         Add(promptActions, "プロンプトを適用", () =>
@@ -1159,6 +1226,7 @@ public sealed partial class MainWindow
             if (string.IsNullOrWhiteSpace(promptText.Text)) { state.Text = "プロンプトを入力してください"; return; }
             Stop();
             grounded = false; ListDocs();
+            releasePrompt.Visibility = Visibility.Visible;
             promptOnly = true;
             duration.IsEnabled = false;
             docTools.Visibility = custom.Visibility = Visibility.Collapsed;
@@ -1169,7 +1237,6 @@ public sealed partial class MainWindow
             Start();
             if (assistWorker != null) CloseEditor(promptPanel);
         });
-        Add(promptActions, "通常に戻る", () => { CloseEditor(promptPanel); if (promptOnly) { SelectSet(null); Start(); } });
         openPrompt = () => ShowEditor("プロンプト", promptPanel);
         openSets = () =>
         {
@@ -1178,7 +1245,6 @@ public sealed partial class MainWindow
             var editor = ShowEditor("Q&A", manager);
             editor.Closed += (_, _) => manager.Visibility = Visibility.Collapsed;
             EditQuestions(editor, manager, lib, Save, s => SelectSet(s),
-                () => SelectSet(lib.QuestionSets.Any(s => s == selectedSet) ? selectedSet : null),
                 msg => state.Text = msg, () => (editor.Content as ScrollViewer)?.ChangeView(null, 0, null, true));
         };
         Add(qaActions, "会話開始", async () =>
@@ -1191,7 +1257,7 @@ public sealed partial class MainWindow
             catch { Stop(); state.Text = "開始できません。音声入力・AI設定を確認してください"; }
         });
         Add(qaActions, "AI面接", () => SelectSet(selectedSet, true));
-        Add(qaActions, "通常に戻る", () => SelectSet(null));
+        Add(qaActions, "Q&Aを解除", () => SelectSet(null));
         Add(practiceRow, "次の質問", () =>
         {
             if (selectedSet == null) return;
@@ -1202,8 +1268,8 @@ public sealed partial class MainWindow
             practiceQuestion.Text = selectedSet.Items[++practiceIndex].Question;
             if (assistWorker != null) Start(retain: true);
         });
-        Add(practiceRow, "練習を終了", () => { Stop(); state.Text = "練習終了 • 履歴を保存できます"; });
-        Add(practiceRow, "Q&Aに戻る", () => SelectSet(selectedSet));
+        Add(practiceRow, "練習を終了", () => SelectSet(selectedSet));
+
         Add(tools, "手動実行", () =>
         {
             var text = string.IsNullOrWhiteSpace(manual.Text) ? (practice ? "" : lastPlayback) : manual.Text;
@@ -1218,7 +1284,7 @@ public sealed partial class MainWindow
         SaveOwn.Click += (_, _) => _ = ExportAsync(".txt", string.Join("\n", ownLines.Values.Select(line => line.Text)));
         Add(tools, "履歴保存", () => _ = ExportAsync(".txt", LogText()));
         string sessions = Path.Combine(Path.GetDirectoryName(file)!, "assist-sessions");
-        body.Children.Add(archive);
+        optional.Children.Add(archive);
         void Sessions()
         {
             archive.Children.Clear();
@@ -1279,9 +1345,7 @@ public sealed partial class MainWindow
             if (assistWorker != null) resetAssist?.Invoke();
             scroll.ChangeView(null, 0, null, true);
         }
-        var clearAssist = Add(actions, "クリア", ClearAssist);
-        actions.Children.Remove(clearAssist);
-        actions.Children.Insert(actions.Children.IndexOf(setup), clearAssist);
+        var clearAssist = Add(secondary, "クリア", ClearAssist);
         ToolTipService.SetToolTip(clearAssist, "Live Assistの回答・小窓・入力と会話の文脈をクリア。自動保存履歴はセッション一覧に残ります");
         Add(tools, "セッション一覧", Sessions);
         var clearAll = AssistButton("履歴を削除");
@@ -1297,7 +1361,7 @@ public sealed partial class MainWindow
             Restore([]); Persist();
             if (assistWorker != null) resetAssist?.Invoke();
         };
-        body.Children.Insert(body.Children.IndexOf(tools) + 1, historyStatus);
+        optional.Children.Insert(optional.Children.IndexOf(tools) + 1, historyStatus);
         // 本体の入力・録音セッションとは独立。再表示時もクラウド送信は明示操作まで再開しない。
         applyPreset = () => { try { Start(); } catch { Stop(); } };
         resumeAssist = () =>
@@ -1308,10 +1372,11 @@ public sealed partial class MainWindow
                 try { Start(); } catch { state.Text = "設定を確認し、開始・適用を押してください"; }
             }
         };
-        // 保存済みの資料があっても、利用者が資料回答を選択するまでは読み込まない。
+        bool HasReferences() => lib.Docs.Any(d => d.Enabled && !string.IsNullOrWhiteSpace(d.Text));
         void ChooseDefault()
         {
             provider.SelectedIndex = File.Exists(LlmModelFile) ? 1 : 0;
+            SetGrounded(HasReferences());
         }
         if (!verify) ChooseDefault();
         AssistPane.Child = host;
@@ -1348,15 +1413,19 @@ public sealed partial class MainWindow
                 TogglePopup();
                 await Task.Delay(150);
                 bool popupOk = assistPopup != null && floatingAnswer.Text == answer && ((Microsoft.UI.Windowing.OverlappedPresenter)assistPopup.AppWindow.Presenter).IsAlwaysOnTop;
+                popupOk &= opacity.Value == 15 && Math.Abs(backgroundBrush.Opacity - .85) < .001;
+                floatingQuestion.Text = "研究で工夫した点を教えてください。";
+                floatingAnswer.Text = "測定のばらつきを減らすため、試料の位置を毎回同じにできる治具を設計しました。測定手順も自動化し、より多くの試料を同じ条件で比較できるようにしました。";
+                await Task.Delay(160);
+                await CaptureElementAsync(popupRoot, Path.Combine(root, "artifacts", "assist-reader.png"));
                 opacity.Value = 35;
                 floatingAnswer.Text = string.Concat(Enumerable.Repeat("スクロール確認。\n", 40));
                 await Task.Delay(1900);
-                await CaptureElementAsync(popupRoot, Path.Combine(root, "artifacts", "assist-reader.png"));
-                bool reading = popupScroll.VerticalOffset > 0 && !WindowAppearance.IsOpaque(HandleOf(assistPopup!));
+                bool reading = popupScroll.VerticalOffset > 0 && assistPopup!.SystemBackdrop is TransparentWindowBackdrop && Math.Abs(backgroundBrush.Opacity - .65) < .001;
                 RestartReading();
                 await Task.Delay(100);
                 reading &= popupScroll.VerticalOffset <= 1;
-                opacity.Value = 0;
+                opacity.Value = 15;
                 floatingAnswer.Text = answer;
                 TogglePopup();
                 pass &= popupOk && reading;
@@ -1368,6 +1437,11 @@ public sealed partial class MainWindow
                 await Task.Delay(100);
                 await CaptureElementAsync(host, Path.Combine(root, "artifacts", "assist-controls.png"));
                 host.Background = background;
+                pass &= optional.Visibility == Visibility.Collapsed;
+                var expandPeer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(expand);
+                ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)expandPeer.GetPattern(
+                    Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+                await Task.Delay(180);
                 bool tabs = qaButton.ActualHeight == tabHeight && promptButton.ActualHeight == tabHeight && provider.ActualHeight == tabHeight
                     && new FrameworkElement[] { qaButton, promptButton, provider }.All(tab =>
                         Descendant<AssistIcon>(tab) is { ActualWidth: 18, ActualHeight: 18, HasPath: true });
@@ -1589,7 +1663,13 @@ public sealed partial class MainWindow
                         await Task.Delay(120);
                         scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
                         await Task.Delay(100);
+                        var toggle = card.Children.OfType<Button>().Single(b => b.Content as string == "回答の操作 ▾");
+                        var togglePeer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(toggle);
+                        ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)togglePeer.GetPattern(
+                            Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+                        await Task.Delay(150);
                         var button = card.Children.OfType<Panel>().SelectMany(p => p.Children.OfType<Button>()).Single(b => b.Content as string == "固定");
+                        if (button.ActualHeight <= 0) return false;
                         button.Focus(FocusState.Programmatic);
                         var peer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button);
                         ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer.GetPattern(
@@ -1606,8 +1686,9 @@ public sealed partial class MainWindow
                     pass &= pinOk && restoredPin;
                     report += $"\npin={pinOk} restoredPin={restoredPin}";
                     Restore(originals); Persist();
-                    SetGrounded(true);
                     lib.Docs.Add(new("研究", "概要", "ベイズ最適化を採用し、試行回数を30%削減しました。", true));
+                    ChooseDefault();
+                    pass &= grounded;
                     var beforeRestart = CurrentHistory().ToArray();
                     Start(); timer.Restart();
                     bool recovered = beforeRestart.Length > 0 && journal.Load().SequenceEqual(beforeRestart) && CurrentHistory().SequenceEqual(beforeRestart);

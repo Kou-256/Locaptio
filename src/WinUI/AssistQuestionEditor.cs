@@ -10,7 +10,7 @@ public sealed partial class MainWindow
 
     // 専用ウィンドウで登録を完結させる。最後の保存まで登録済みセットを変更しない。
     private void EditQuestions(Window owner, StackPanel panel, AssistLibrary library, Action save,
-        Action<AssistSet?> choose, Action cancel, Action<string> status, Action scrollTop)
+        Action<AssistSet?> choose, Action<string> status, Action scrollTop)
     {
         var items = new List<AssistPair>();
         AssistSet? editing = null;
@@ -22,7 +22,7 @@ public sealed partial class MainWindow
 
         TextBlock Text(string value, int size = 13)
         {
-            var t = new TextBlock { Text = value, FontSize = size, TextWrapping = TextWrapping.Wrap };
+            var t = new TextBlock { Text = value, TextAlignment = TextAlignment.Center, FontSize = size, TextWrapping = TextWrapping.Wrap };
             panel.Children.Add(t);
             return t;
         }
@@ -35,7 +35,7 @@ public sealed partial class MainWindow
         }
         ToolbarPanel Row()
         {
-            var row = new ToolbarPanel();
+            var row = new ToolbarPanel { HorizontalAlignment = HorizontalAlignment.Center };
             panel.Children.Add(row);
             return row;
         }
@@ -73,7 +73,7 @@ public sealed partial class MainWindow
             string[] prompts = ["学生時代に力を入れたことは何ですか", "どのような課題がありましたか", "自分の役割と工夫を教えてください", "取り組みの成果は何ですか", "この経験から何を学びましたか"];
             var answers = prompts.Select(q => Field(q, "", 130)).ToArray();
             var row = Row();
-            Button(row, "戻る", Input);
+            Button(row, "入力方法を変更", Input);
             Button(row, "回答を確認", () => Append(AssistQuestions.Validate(answers.Select((a,i) =>
                 new AssistPair(prompts[i],a.Text)).Where(p => !string.IsNullOrWhiteSpace(p.Answer)))), true);
         }
@@ -99,7 +99,6 @@ public sealed partial class MainWindow
                 }
                 catch (Exception ex) { status("読み込み失敗 • " + ex.Message); }
             });
-            Button(row, "戻る", cancel);
             Text("質問と回答の2列（CSV・Excel）、または Question と Answer の JSON 配列。取り込み後に内容を確認できます。");
             if (library.QuestionSets.Count == 0) Text("想定質問と回答を登録すると、会話中に近い質問の回答を表示します。");
             foreach (var set in library.QuestionSets.OrderByDescending(s => s.Updated))
@@ -129,7 +128,7 @@ public sealed partial class MainWindow
                 {
                     Page("「" + set.Name + "」を削除しますか？");
                     var confirm = Row();
-                    Button(confirm, "戻る", Library);
+                    Button(confirm, "キャンセル", Library);
                     Button(confirm, "削除する", () =>
                     {
                         Commit(library.QuestionSets.Where(s => s != set).ToList());
@@ -189,7 +188,7 @@ public sealed partial class MainWindow
             Text("先頭シートの A 列に質問、B 列に回答を入力します。見出し行は省略できます。");
             Button(panel, "文章・資料をローカルAIで整理", Prepare);
             Button(panel, "ガクチカを整理", Experience);
-            Button(panel, "戻る", Basic);
+            Button(panel, "基本情報を編集", Basic);
         }
         void Append(AssistPair[] imported)
         {
@@ -215,7 +214,7 @@ public sealed partial class MainWindow
                 }
                 catch { status("資料から文章を読み取れませんでした"); }
             });
-            Button(row, "戻る", () => { source = field.Text; Input(); });
+            Button(row, "入力方法を変更", () => { source = field.Text; Input(); });
             Button(row, "下書きを作成", async () =>
             {
                 source = field.Text.Trim();
@@ -264,7 +263,7 @@ public sealed partial class MainWindow
             Button(row, "＋ 追加", () => { Read(); index = items.Count; items.Add(new("", "")); Review(); });
             Button(row, "除外", () => { items.RemoveAt(index); if (items.Count > 0) Review(); else Input(); });
             var navigation = Row();
-            Button(navigation, "戻る", () =>
+            Button(navigation, "入力方法を変更", () =>
             {
                 Read();
                 if (q.Text.Length == 0 && a.Text.Length == 0) items.RemoveAt(index);
@@ -283,7 +282,7 @@ public sealed partial class MainWindow
             Text("補完オフなら未一致の質問には何も表示しません。AI利用時はモデルを選んでください。");
             void ReadSettings() { optimize = format.SelectedIndex == 1; fallback = missing.IsChecked == true; }
             var row = Row();
-            Button(row, "戻る", () => { ReadSettings(); Review(); });
+            Button(row, "回答を編集", () => { ReadSettings(); Review(); });
             Button(row, "保存して選択", () =>
             {
                 var now = DateTimeOffset.Now;
