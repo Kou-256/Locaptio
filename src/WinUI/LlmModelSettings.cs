@@ -9,7 +9,9 @@ namespace Locaptio.WinUI;
 public sealed partial class MainWindow
 {
     /// <summary>The GGUF file the AI correction, translation and summaries load.</summary>
-    private string LlmModelFile => LocalLlmModels.Resolve(root, settings.LlmModel, settings.LlmModelPath);
+    private string LlmModelFile => Environment.GetCommandLineArgs().Contains("--verify-live-assist")
+        && Environment.GetEnvironmentVariable("LOCAPTIO_VERIFY_GGUF") is { Length: > 0 } testModel
+        ? testModel : LocalLlmModels.Resolve(root, settings.LlmModel, settings.LlmModelPath);
     /// <summary>The download last started from Settings (self-checks wait for it).</summary>
     private Task? llmDownloadTask;
 
