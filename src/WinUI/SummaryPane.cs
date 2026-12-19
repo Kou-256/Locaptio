@@ -16,7 +16,15 @@ public sealed partial class MainWindow
     private long toolLlmUsed;
     private DispatcherTimer? toolLlmTimer;
     /// <summary>The LLM already loaded for live AI correction/translation, or one kept for summaries.</summary>
+    private readonly SemaphoreSlim llmStartup = new(1);
     private async Task<LocalLlmBackend> SummaryLlmAsync(CancellationToken token)
+    {
+        // A question may arrive while Live Assist or summaries are warming the same model.
+        await llmStartup.WaitAsync(token);
+        try { return await GetOrStartLlmAsync(token); }
+        finally { llmStartup.Release(); }
+    }
+    private async Task<LocalLlmBackend> GetOrStartLlmAsync(CancellationToken token)
     {
         if (prepared is { Llm: { } live, LlmReady.IsCompletedSuccessfully: true }) return live;
         bool cpu = settings.CpuOnly || settings.InferenceDevice == "cpu";
