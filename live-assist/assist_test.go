@@ -65,6 +65,27 @@ func TestJapanese(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+func TestGenerationLimit(t *testing.T) {
+	for _, stream := range []bool{true, false} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if stream {
+				fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"途中で"}}]}
+data: {"choices":[{"delta":{},"finish_reason":"length"}]}
+data: [DONE]`)
+			} else {
+				fmt.Fprint(w, `{"choices":[{"message":{"content":"途中で"},"finish_reason":"length"}]}`)
+			}
+		}))
+		var u Usage
+		result := ""
+		err := infer(context.Background(), Config{Base: server.URL, Stream: stream}, "s", "d", &u, func(p string) { result += p })
+		server.Close()
+		if err == nil || err.Error() != "未完 • APIの生成上限に達しました" || result != "途中で" || u.Requests != 1 {
+			t.Fatal(err, result, u)
+		}
+	}
+}
+
 func TestProvider(t *testing.T) {
 	for _, stream := range []bool{true, false} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

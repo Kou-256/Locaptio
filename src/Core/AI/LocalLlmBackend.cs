@@ -111,7 +111,8 @@ public sealed class LocalLlmBackend : ITranslationRefinementBackend, ISpeechCorr
                         partial?.Invoke(item.GetProperty("text").GetString()!);
                         break;
                     case "result":
-                        return new(item.GetProperty("text").GetString()!, item.GetProperty("ms").GetDouble());
+                        return new(item.GetProperty("text").GetString()!, item.GetProperty("ms").GetDouble())
+                        { Incomplete = item.TryGetProperty("incomplete", out var incomplete) && incomplete.GetBoolean() };
                     default:
                         throw new InvalidOperationException(item.GetProperty("message").GetString());
                 }

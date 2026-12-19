@@ -22,6 +22,36 @@ sys.stdin.reconfigure(encoding='utf-8')
 def emit(value):
     print(json.dumps(value, ensure_ascii=False), flush=True)
 
+def assist_completion(llm, prompt, request):
+    # Keep the same assistant turn when the first generation hits its token cap.
+    streaming = request.get('stream', False)
+    limit = max(1, min(1024, int(request['limit'])))
+    text = ''
+    last = 0
+    for attempt in range(2):
+        turn = prompt + text
+        remaining = llm.n_ctx() - len(llm.tokenize(turn.encode('utf-8'), special=True))
+        budget = min(remaining, limit if not attempt else 1024 - limit)
+        if budget <= 0:
+            break
+        output = llm(turn, max_tokens=budget, temperature=0.2, stream=streaming,
+                     stop=['<|im_end|>', '<|im_start|>'])
+        reason = None
+        for part in output if streaming else [output]:
+            choice = part['choices'][0]
+            text += choice['text']
+            reason = choice.get('finish_reason') or reason
+            now = time.perf_counter()
+            if streaming and text.strip() and now - last >= 0.06:
+                emit({'type': 'partial', 'id': request['id'], 'text': text.strip()})
+                last = now
+        if reason != 'length' or not streaming or budget == remaining:
+            break
+    if not text.strip():
+        raise ValueError('ローカルLLMの入力長または回答を確認してください')
+    return text.strip(), reason != 'stop'
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--model', type=Path, required=True)
@@ -139,29 +169,16 @@ def main():
         try:
             request = json.loads(line)
             started = time.perf_counter()
+            incomplete = False
             if request.get('mode') == 'assist':
                 system = request['system'].replace('<|', '＜|')
                 data = request['text'].replace('<|', '＜|')
                 prompt = (f'<|im_start|>system\n{system} /no_think<|im_end|>\n'
                           f'<|im_start|>user\n{data}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n')
-                streaming = request.get('stream', False)
-                output = llm(prompt, max_tokens=max(1, min(1024, int(request['limit']))),
-                             temperature=0.2, stream=streaming, stop=['<|im_end|>', '<|im_start|>'])
-                if streaming:
-                    text = ''
-                    last = 0
-                    for part in output:
-                        text += part['choices'][0]['text']
-                        now = time.perf_counter()
-                        if text.strip() and now - last >= 0.06:
-                            emit({'type': 'partial', 'id': request['id'], 'text': text.strip()})
-                            last = now
-                    text = text.strip()
-                else:
-                    text = output['choices'][0]['text'].strip()
+                text, incomplete = assist_completion(llm, prompt, request)
             else:
                 text = summarize(request['text']) if request.get('mode') == 'summarize' else translate(request['text'], request.get('mode') == 'correct', request.get('context'), request.get('language', 'ja'), request.get('glossary', ''))
-            emit({'type': 'result', 'id': request['id'], 'text': text, 'ms': (time.perf_counter() - started) * 1000})
+            emit({'type': 'result', 'incomplete': incomplete, 'id': request['id'], 'text': text, 'ms': (time.perf_counter() - started) * 1000})
         except Exception as exc:
             emit({'type': 'error', 'id': request.get('id'), 'message': str(exc)})
     return 0

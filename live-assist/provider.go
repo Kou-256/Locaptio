@@ -173,6 +173,7 @@ func infer(ctx context.Context, c Config, system, data string, u *Usage, emit fu
 			return fmt.Errorf("HTTP %d", res.StatusCode)
 		}
 		defer res.Body.Close()
+		var finish string
 		var output strings.Builder
 		var t tokens
 		parse := func(line []byte) error {
@@ -195,6 +196,9 @@ func infer(ctx context.Context, c Config, system, data string, u *Usage, emit fu
 			}
 			if len(v.Choices) > 0 {
 				ch := v.Choices[0]
+				if ch.Finish != "" {
+					finish = ch.Finish
+				}
 				p := ch.Delta.Content + ch.Message.Content
 				if p != "" {
 					output.WriteString(p)
@@ -240,6 +244,12 @@ func infer(ctx context.Context, c Config, system, data string, u *Usage, emit fu
 			t.Output = len([]rune(output.String()))
 		}
 		u.add(t, c)
+		if finish == "length" {
+			return errors.New("未完 • APIの生成上限に達しました")
+		}
+		if finish != "" && finish != "stop" {
+			return errors.New("未完 • APIが生成を中断しました")
+		}
 		return nil
 	}
 }
