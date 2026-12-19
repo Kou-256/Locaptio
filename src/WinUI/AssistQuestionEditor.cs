@@ -100,8 +100,9 @@ public sealed partial class MainWindow
                 catch (Exception ex) { status("読み込み失敗 • " + ex.Message); }
             });
             Text("質問と回答の2列（CSV・Excel）、または Question と Answer の JSON 配列。取り込み後に内容を確認できます。");
-            if (library.QuestionSets.Count == 0) Text("想定質問と回答を登録すると、会話中に近い質問の回答を表示します。");
-            foreach (var set in library.QuestionSets.OrderByDescending(s => s.Updated))
+            var visibleSets = library.QuestionSets.Where(s => s.Session == null || s.Session == library.ActiveSession).ToArray();
+            if (visibleSets.Length == 0) Text("想定質問と回答を登録すると、会話中に近い質問の回答を表示します。");
+            foreach (var set in visibleSets.OrderByDescending(s => s.Updated))
             {
                 Text(set.Name, 15).FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
                 Text(set.Description);
@@ -286,7 +287,7 @@ public sealed partial class MainWindow
             Button(row, "保存して選択", () =>
             {
                 var now = DateTimeOffset.Now;
-                var set = new AssistSet(name, AssistQuestions.Validate(items), format.SelectedIndex == 1, missing.IsChecked == true, editing?.Created ?? now, now);
+                var set = new AssistSet(name, AssistQuestions.Validate(items), format.SelectedIndex == 1, missing.IsChecked == true, editing?.Created ?? now, now, editing?.Session);
                 Commit(library.QuestionSets.Where(s => s != editing).Append(set).ToList());
                 choose(set);
             }, true);

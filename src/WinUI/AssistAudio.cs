@@ -15,6 +15,8 @@ public sealed partial class MainWindow
     private string lastPlayback = "";
     private readonly SortedDictionary<long, (int Revision, string Text)> ownLines = new();
     private long ownOffset;
+    // 振り返り用。混合字幕の話者は推測しない。未保存の会話は切替時に破棄する。
+    private readonly List<(long Id, bool Mine, string Text)> interviewLines = [];
 
     private void BeginAssistAudio()
     {
@@ -42,6 +44,14 @@ public sealed partial class MainWindow
         if (update.Started < Math.Max(clearedAt, assistClearedAt) || closing) return;
         bool mine = microphone || assistInput == AssistInput.Microphone;
         string time = DateTime.Now.ToString("HH:mm:ss");
+        if (update.Final && !assistTesting && AssistPane.Visibility == Visibility.Visible && assistWorker != null)
+        {
+            interviewLines.RemoveAll(line => line.Id == update.Id && line.Mine == mine);
+            string source = mine ? "マイク" : assistInput == AssistInput.Mixed ? "混合" : "PC";
+            if (!string.IsNullOrWhiteSpace(update.English))
+                interviewLines.Add((update.Id, mine, $"{source}：{update.English}"));
+            if (interviewLines.Count > 200) interviewLines.RemoveAt(0);
+        }
         if (mine)
         {
             if (AssistPane.Visibility != Visibility.Visible && !microphone) return;

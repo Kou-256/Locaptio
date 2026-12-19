@@ -4,9 +4,12 @@ using System.Xml.Linq;
 
 namespace Locaptio.WinUI;
 
-internal sealed record AssistDoc(string Profile, string Name, string Text, bool Enabled);
+internal sealed record AssistDoc(string Profile, string Name, string Text, bool Enabled, bool Shared = false,
+    string? Source = null, long WriteTime = 0, bool AutoUpdate = false);
 internal sealed class AssistLibrary
 {
+    public Dictionary<string, string> SessionPrompts { get; set; } = new();
+    public string Policy() => SessionPrompts.GetValueOrDefault(ActiveSession, "");
     public List<AssistSet> QuestionSets { get; set; } = [];
     public List<AssistDoc> Docs { get; set; } = [];
     public List<string> ReferenceSessions { get; set; } = [];
@@ -24,8 +27,9 @@ internal sealed class AssistLibrary
             ActiveSession = Docs.FirstOrDefault(d => d.Enabled)?.Profile ?? ReferenceSessions[0];
     }
 
-    public IEnumerable<AssistDoc> References() => Docs.Where(d =>
-        d.Profile == ActiveSession && d.Enabled && !string.IsNullOrWhiteSpace(d.Text));
+    public IEnumerable<AssistDoc> Available() => Docs.Where(d => d.Profile == ActiveSession || d.Shared);
+    public IEnumerable<AssistDoc> References() => Available().Where(d => d.Enabled && !string.IsNullOrWhiteSpace(d.Text));
+    public static string ReferenceName(AssistDoc doc) => (doc.Shared ? "共通" : doc.Profile) + "/" + doc.Name;
 
     public static readonly string[] Extensions = [".pdf", ".docx", ".pptx", ".txt", ".md", ".csv", ".json"];
 
@@ -42,10 +46,11 @@ internal sealed class AssistLibrary
             string name = folder == null ? Path.GetFileName(path) : Path.GetRelativePath(folder, path);
             try
             {
+                long modified = File.GetLastWriteTimeUtc(path).Ticks;
                 var text = Extract(path);
                 if (characters + text.Length > 5_000_000) { errors.Add(name + "（合計サイズ上限）"); continue; }
                 characters += text.Length;
-                imported.Add(new(session, name, text, true));
+                imported.Add(new(session, name, text, true, Source: Path.GetFullPath(path), WriteTime: modified, AutoUpdate: true));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException) { errors.Add(name); }
         }

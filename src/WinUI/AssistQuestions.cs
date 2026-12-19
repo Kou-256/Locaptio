@@ -9,7 +9,7 @@ namespace Locaptio.WinUI;
 
 internal sealed record AssistPair(string Question, string Answer);
 internal sealed record AssistSet(string Name, AssistPair[] Items, bool Optimize, bool Fallback,
-    DateTimeOffset Created, DateTimeOffset Updated)
+    DateTimeOffset Created, DateTimeOffset Updated, string? Session = null)
 {
     public bool NeedsAI => Optimize || Fallback;
     public string Description => $"{Items.Length}件  •  {(Optimize ? "AIで調整" : "登録原文")}  •  未一致時は{(Fallback ? "AI補完" : "非表示")}";
