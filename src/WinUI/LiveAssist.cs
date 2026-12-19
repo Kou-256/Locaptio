@@ -228,8 +228,33 @@ public sealed partial class MainWindow
         }
         const double tabHeight = AssistControlHeight;
         var floatingQuestion = Label("");
+        var practiceQuestion = Label("");
+        static TextAlignment AlignmentFor(bool center) => center ? TextAlignment.Center : TextAlignment.Left;
+        practiceQuestion.TextAlignment = AlignmentFor(lib.CenterMainAnswers);
+        floatingQuestion.TextAlignment = AlignmentFor(lib.CenterPopupAnswers);
+        // 質問と回答だけを連動させ、履歴の復元や生成中の更新でも配置を維持する。
+        TextBlock QuestionAnswer(string text, bool popup = false)
+        {
+            var block = Label(text);
+            block.SetBinding(TextBlock.TextAlignmentProperty, new Microsoft.UI.Xaml.Data.Binding
+            {
+                Source = popup ? floatingQuestion : practiceQuestion, Path = new PropertyPath("TextAlignment"),
+                Mode = Microsoft.UI.Xaml.Data.BindingMode.OneWay
+            });
+            return block;
+        }
+        const int answerIndex = 2, timingIndex = 3, progressCount = 4;
+        void AddQuestion(StackPanel card, string metadata, string text)
+        {
+            var heading = Label(metadata);
+            var question = QuestionAnswer(text);
+            heading.FontSize = question.FontSize = 12;
+            heading.Opacity = question.Opacity = .8;
+            card.Children.Add(heading);
+            card.Children.Add(question);
+        }
         floatingQuestion.Opacity = .8;
-        var floatingAnswer = Label("質問を待っています");
+        var floatingAnswer = QuestionAnswer("質問を待っています", popup: true);
         floatingAnswer.FontSize = Math.Clamp(settings.AssistAnswerSize, 16, 48);
         floatingAnswer.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
         floatingQuestion.IsTextSelectionEnabled = floatingAnswer.IsTextSelectionEnabled = false;
@@ -243,6 +268,37 @@ public sealed partial class MainWindow
         var backgroundBrush = CaptionWindow.BackgroundBrush(settings.MainView(), (100 - transparency) / 100d);
         var popupRoot = new Grid { Background = backgroundBrush, RequestedTheme = Root.RequestedTheme };
         var popupTools = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
+        popupTools.Children.Add(Label("質問と回答の配置"));
+        var alignRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, HorizontalAlignment = HorizontalAlignment.Center };
+        ComboBox AlignmentChoice(string name, bool center, Action<bool> change)
+        {
+            var title = Label(name);
+            title.VerticalAlignment = VerticalAlignment.Center;
+            alignRow.Children.Add(title);
+            var choice = Choice(alignRow, "左揃え", "中央揃え");
+            choice.SelectedIndex = center ? 1 : 0;
+            choice.Width = 112;
+            choice.HorizontalContentAlignment = HorizontalAlignment.Center;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(choice, $"{name}の質問と回答の配置");
+            choice.SelectionChanged += (_, _) =>
+            {
+                if (choice.SelectedIndex < 0) return;
+                change(choice.SelectedIndex == 1);
+                SaveReading();
+            };
+            return choice;
+        }
+        var mainAlignment = AlignmentChoice("本体", lib.CenterMainAnswers, center =>
+        {
+            lib.CenterMainAnswers = center;
+            practiceQuestion.TextAlignment = AlignmentFor(center);
+        });
+        var popupAlignment = AlignmentChoice("小窓", lib.CenterPopupAnswers, center =>
+        {
+            lib.CenterPopupAnswers = center;
+            floatingQuestion.TextAlignment = AlignmentFor(center);
+        });
+        popupTools.Children.Add(alignRow);
         popupTools.Children.Add(Label("回答小窓  •  文字をドラッグして移動"));
         popupRoot.Children.Add(popupScroll);
         var dismiss = AssistButton("×");
@@ -417,7 +473,6 @@ public sealed partial class MainWindow
         var qaActions = Row(selection);
         bool practice = false;
         int practiceIndex = 0;
-        var practiceQuestion = Label("");
         practiceQuestion.FontSize = 17;
         selection.Children.Add(practiceQuestion);
         var practiceRow = Row(selection);
@@ -751,10 +806,8 @@ public sealed partial class MainWindow
                 var card = new StackPanel { Spacing = 6, Tag = id };
                 cards[id] = card;
                 results.Children.Add(card);
-                var question = Label(item.Time + "   " + item.Status + "\n" + item.Question);
-                question.Opacity = .8;
-                card.Children.Add(question);
-                var text = Label(!MissingAnswer(item.Answer) ? item.Answer : "回答待ち");
+                AddQuestion(card, item.Time + "   " + item.Status, item.Question);
+                var text = QuestionAnswer(!MissingAnswer(item.Answer) ? item.Answer : "回答待ち");
                 text.FontSize = Math.Clamp(settings.AssistAnswerSize, 16, 48);
                 card.Children.Add(text);
                 var row = AnswerActions(card);
@@ -1061,21 +1114,18 @@ public sealed partial class MainWindow
                     entries[e.Id] = new(questionText, savedAnswer, e.Time, candidate ? "質問候補" : incomplete ? "未完" : savedAnswer.Length == 0 ? "未回答" : fallback ? "AI回答例" : "回答", pinned.Contains(e.Id));
                     Persist();
                 }
-                if (r.Status == "生成中" && card.Children.Count == 3 && card.Children[1] is TextBlock liveAnswer)
+                if (r.Status == "生成中" && card.Children.Count == progressCount && card.Children[answerIndex] is TextBlock liveAnswer)
                 {
                     liveAnswer.Text = r.Text;
-                    if (card.Children[2] is TextBlock progressText) progressText.Text = $"生成中 • 初回 {r.First} ms";
+                    if (card.Children[timingIndex] is TextBlock progressText) progressText.Text = $"生成中 • 初回 {r.First} ms";
                     return;
                 }
                 card.Children.Clear();
                 string speaker = e.Manual ? "手動" : assistInput == AssistInput.Mixed ? "会話" : e.SpeakerId > 0 ? $"PC音声 • 話者 {e.SpeakerId} ({e.SpeakerConfidence:P0})" : "相手 • PC音声";
                 string answerKind = fallback ? "AI回答例（該当資料なし）" : string.Join(" / ", modes);
-                var source = Label($"{e.Time}   {speaker}   {answerKind}\n{e.English}");
-                if (coaching) source.Text = $"{e.Time}   面接練習\n質問　{practicePrompt}\n回答　{e.English}";
-                source.FontSize = 12;
-                source.Opacity = .8;
-                card.Children.Add(source);
-                var answer = Label(r.Text); answer.FontSize = Math.Clamp(settings.AssistAnswerSize, 16, 48);
+                if (coaching) AddQuestion(card, $"{e.Time}   面接練習", $"質問　{practicePrompt}\n回答　{e.English}");
+                else AddQuestion(card, $"{e.Time}   {speaker}   {answerKind}", e.English);
+                var answer = QuestionAnswer(r.Text); answer.FontSize = Math.Clamp(settings.AssistAnswerSize, 16, 48);
                 answer.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold; card.Children.Add(answer);
                 var u = r.Usage;
                 state.Text = !remote ? $"{label} • {r.Status}" : $"{label} • {r.Status}   {u.Requests}回   入力 {u.Input} / 出力 {u.Output} / キャッシュ {u.Cached}   推定 {u.Cost:F6} / 日 {u.Day:F6} / 月 {u.Month:F6} {(u.Estimated ? "（トークン概算含む）" : "")}";
@@ -1134,8 +1184,8 @@ public sealed partial class MainWindow
                 if (r.Status != "対象外") judgement++;
                 if (r.Status != "local") { Show(r); return; }
                 if (!autoAnswer && !test) Show(r with { Status = "推論中" });
-                var pending = cards.GetValueOrDefault(r.Event.Id)?.Children.ElementAtOrDefault(1);
-                bool Obsolete() => assistWorker != worker || pending != cards.GetValueOrDefault(r.Event.Id)?.Children.ElementAtOrDefault(1);
+                var pending = cards.GetValueOrDefault(r.Event.Id)?.Children.ElementAtOrDefault(answerIndex);
+                bool Obsolete() => assistWorker != worker || pending != cards.GetValueOrDefault(r.Event.Id)?.Children.ElementAtOrDefault(answerIndex);
                 await assistLocal.WaitAsync();
                 if (Obsolete()) { assistLocal.Release(); return; }
                 try
@@ -1209,7 +1259,7 @@ public sealed partial class MainWindow
             settings.AssistAnswerSize = Math.Clamp(settings.AssistAnswerSize + step, 16, 48);
             floatingAnswer.FontSize = settings.AssistAnswerSize;
             foreach (var card in cards.Values)
-                if (card.Children.Count > 1 && card.Children[1] is TextBlock text) text.FontSize = settings.AssistAnswerSize;
+                if (card.Children.Count > answerIndex && card.Children[answerIndex] is TextBlock text) text.FontSize = settings.AssistAnswerSize;
             if (!isolated) settings.Save();
         }
         ReadingSlider("回答の文字サイズ", 16, 48, (int)floatingAnswer.FontSize, 2, n => Zoom(n - settings.AssistAnswerSize));
@@ -1333,7 +1383,7 @@ public sealed partial class MainWindow
         });
         Add(settingsPanel, "接続テスト", () => { if (provider.SelectedIndex >= 2) Start(true); else state.Text = "API を選択してください"; });
         string LogText() => string.Join("\n\n", results.Children.OfType<StackPanel>()
-            .Select(c => string.Join("\n", c.Children.OfType<TextBlock>().Take(3).Select(t => t.Text))));
+            .Select(c => string.Join("\n", c.Children.OfType<TextBlock>().Take(progressCount).Select(t => t.Text))));
         SaveOwn.Click += (_, _) => _ = ExportAsync(".txt", string.Join("\n", ownLines.Values.Select(line => line.Text)));
         Add(tools, "履歴保存", () => _ = ExportAsync(".txt", LogText()));
         string sessions = Path.Combine(Path.GetDirectoryName(file)!, "assist-sessions");
@@ -1346,7 +1396,7 @@ public sealed partial class MainWindow
             var bar = Row(archive);
             if (hiddenHistory.Length > 0)
             {
-                var cleared = Label(string.Join("\n\n", hiddenHistory.Select(item => $"{item.Time}   {item.Question}\n{item.Answer}")));
+                var cleared = QuestionAnswer(string.Join("\n\n", hiddenHistory.Select(item => $"{item.Time}   {item.Question}\n{item.Answer}")));
                 cleared.Visibility = Visibility.Collapsed;
                 Add(bar, $"クリア前の履歴（{hiddenHistory.Length}件）", () =>
                     cleared.Visibility = cleared.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible);
@@ -1374,7 +1424,7 @@ public sealed partial class MainWindow
             foreach (var path in Directory.EnumerateFiles(sessions, "*.txt").OrderDescending())
             {
                 var row = Row(archive);
-                var view = Label(""); view.Visibility = Visibility.Collapsed;
+                var view = QuestionAnswer(""); view.Visibility = Visibility.Collapsed;
                 Add(row, Path.GetFileNameWithoutExtension(path), () =>
                 {
                     view.Text = File.ReadAllText(path);
@@ -1460,12 +1510,26 @@ public sealed partial class MainWindow
                 var timer = Stopwatch.StartNew();
                 UpdateCaption(sample with { Final = true, Revision = 2 });
                 for (int i = 0; i < 200 && cards.Count == 0; i++) await Task.Delay(20);
-                var answer = cards[1].Children.OfType<TextBlock>().ElementAt(1).Text;
+                var answer = cards[1].Children.OfType<TextBlock>().ElementAt(answerIndex).Text;
                 pass = interim && answer.Contains("なぜ") && answer.Contains("利点");
                 timer.Stop();
                 TogglePopup();
                 await Task.Delay(150);
                 bool popupOk = assistPopup != null && floatingAnswer.Text == answer && ((Microsoft.UI.Windowing.OverlappedPresenter)assistPopup.AppWindow.Presenter).IsAlwaysOnTop;
+                bool Aligned(bool main, bool popup) =>
+                    floatingQuestion.TextAlignment == AlignmentFor(popup) && floatingAnswer.TextAlignment == AlignmentFor(popup) &&
+                    cards[1].Children.OfType<TextBlock>().Select(t => t.TextAlignment)
+                        .Take(progressCount).SequenceEqual(new[] { TextAlignment.Center, AlignmentFor(main), AlignmentFor(main), TextAlignment.Center });
+                bool alignmentOk = Aligned(false, false);
+                foreach (var (main, popup) in new[] { (false, true), (true, true), (true, false), (false, false) })
+                {
+                    mainAlignment.SelectedIndex = main ? 1 : 0;
+                    popupAlignment.SelectedIndex = popup ? 1 : 0;
+                    await Task.Delay(100);
+                    var stored = JsonSerializer.Deserialize<AssistLibrary>(File.ReadAllText(file));
+                    alignmentOk &= Aligned(main, popup) && stored?.CenterMainAnswers == main && stored.CenterPopupAnswers == popup;
+                }
+                pass &= alignmentOk;
                 popupOk &= opacity.Value == 15 && Math.Abs(backgroundBrush.Opacity - .85) < .001;
                 floatingQuestion.Text = "研究で工夫した点を教えてください。";
                 floatingAnswer.Text = "測定のばらつきを減らすため、試料の位置を毎回同じにできる治具を設計しました。測定手順も自動化し、より多くの試料を同じ条件で比較できるようにしました。";
@@ -1482,7 +1546,7 @@ public sealed partial class MainWindow
                 floatingAnswer.Text = answer;
                 TogglePopup();
                 pass &= popupOk && reading;
-                report = $"popup={popupOk} reading={reading} PASS={pass} interim={interim} elapsed={timer.ElapsedMilliseconds}ms {answer}";
+                report = $"answerAlignment={alignmentOk} popup={popupOk} reading={reading} PASS={pass} interim={interim} elapsed={timer.ElapsedMilliseconds}ms {answer}";
                 await Task.Delay(300);
                 await CaptureElementAsync(Root, Path.Combine(root, "artifacts", "assist-inline.png"));
                 var background = host.Background;
@@ -1595,6 +1659,7 @@ public sealed partial class MainWindow
                     bool editors = promptPanel.XamlRoot != null && promptPanel.XamlRoot != Root.XamlRoot && results.Visibility == Visibility.Visible;
                     Details(true);
                     await Task.Delay(250);
+                    await CaptureElementAsync((FrameworkElement)assistEditors[settingsPanel].Content, Path.Combine(root, "artifacts", "assist-alignment.png"));
                     editors &= settingsPanel.XamlRoot != null && settingsPanel.XamlRoot != Root.XamlRoot;
                     ShowEditor("資料管理", documents);
                     OpenModels();
@@ -1660,7 +1725,7 @@ public sealed partial class MainWindow
                     bool separated = !cards.ContainsKey(6) && SaveOwn.IsEnabled && ownLines.Count == 1 && OwnText.Text.Contains("研究の背景") && !OwnText.Text.Contains("研究の目的");
                     pass &= separated;
                     report += $"\nseparated={separated}";
-                    bool exact = cards[7].Children.OfType<TextBlock>().ElementAt(1).Text == qa.Items[0].Answer;
+                    bool exact = cards[7].Children.OfType<TextBlock>().ElementAt(answerIndex).Text == qa.Items[0].Answer;
                     await Task.Delay(300);
                     await CaptureElementAsync(Root, Path.Combine(root, "artifacts", "qa-response.png"));
                     double answerWidth = AssistPane.ActualWidth;
@@ -1669,7 +1734,7 @@ public sealed partial class MainWindow
                     AssistResizeDrag(LogGrip, new Microsoft.UI.Xaml.Controls.Primitives.DragDeltaEventArgs(0, -36));
                     await Task.Delay(220);
                     Zoom(2);
-                    bool zoomed = cards[7].Children.OfType<TextBlock>().ElementAt(1).FontSize == settings.AssistAnswerSize;
+                    bool zoomed = cards[7].Children.OfType<TextBlock>().ElementAt(answerIndex).FontSize == settings.AssistAnswerSize;
                     Zoom(-2);
                     bool resized = zoomed && AssistPane.ActualWidth < answerWidth - 10
                         && AssistPane.ActualOffset.X < AssistLogs.ActualOffset.X;
@@ -1695,16 +1760,16 @@ public sealed partial class MainWindow
                         provider.SelectedIndex = 1;
                         Start();
                         UpdateCaption(sample with { Id = 8, English = "研究の目的について教えてください。", Final = true });
-                        for (int i = 0; i < 1200 && (!cards.ContainsKey(8) || cards[8].Children.Count == 3); i++) await Task.Delay(100);
-                        var optimized = cards[8].Children.OfType<TextBlock>().ElementAt(1).Text;
+                        for (int i = 0; i < 1200 && (!cards.ContainsKey(8) || cards[8].Children.Count == progressCount); i++) await Task.Delay(100);
+                        var optimized = cards[8].Children.OfType<TextBlock>().ElementAt(answerIndex).Text;
                         pass &= optimized.Contains("30");
                         report += $"\noptimized={optimized}";
                         SelectSet(qa, true);
                         Start();
                         UpdateCaption(sample with { Id = 10, English = "研究の目的について教えてください。", Final = true });
                         RouteAssistCaption(sample with { Id = 9, English = "私は試行回数を削減したいです。", Final = true }, true);
-                        for (int i = 0; i < 1200 && (!cards.ContainsKey(9) || cards[9].Children.Count == 3); i++) await Task.Delay(100);
-                        var feedback = cards[9].Children.OfType<TextBlock>().ElementAt(1).Text;
+                        for (int i = 0; i < 1200 && (!cards.ContainsKey(9) || cards[9].Children.Count == progressCount); i++) await Task.Delay(100);
+                        var feedback = cards[9].Children.OfType<TextBlock>().ElementAt(answerIndex).Text;
                         pass &= !cards.ContainsKey(10) && feedback.Length > 10 && !feedback.Contains("入力長");
                         report += $"\npractice={feedback}";
                     }
@@ -1760,16 +1825,16 @@ public sealed partial class MainWindow
                     pass &= recovered;
                     UpdateCaption(sample with { Id = 11, English = "あらかじめご了承ください。ビデオは常時オフでご参加ください。", Final = true });
                     UpdateCaption(sample with { Id = 2, English = "あなたの研究内容を教えてください。", Final = true });
-                    for (int i = 0; i < 1200 && (!cards.ContainsKey(2) || cards[2].Children.Count == 3); i++) await Task.Delay(100);
-                    var text = cards[2].Children.OfType<TextBlock>().ElementAt(1).Text;
+                    for (int i = 0; i < 1200 && (!cards.ContainsKey(2) || cards[2].Children.Count == progressCount); i++) await Task.Delay(100);
+                    var text = cards[2].Children.OfType<TextBlock>().ElementAt(answerIndex).Text;
                     pass &= !cards.ContainsKey(11) && text.Contains("30") && !text.Contains("計算コスト") && cards[2].Children.OfType<TextBlock>().Any(t => t.Text.StartsWith("参考 • 研究/概要"));
-                    var timing = cards[2].Children.OfType<TextBlock>().ElementAt(2).Text;
+                    var timing = cards[2].Children.OfType<TextBlock>().ElementAt(timingIndex).Text;
                     pass &= timing.Contains("初回");
                     report += $"\nlocal={pass} elapsed={timer.ElapsedMilliseconds}ms {timing} {text}";
                     timer.Restart();
                     UpdateCaption(sample with { Id = 12, English = "その研究についてもう少し詳しく。", Final = true });
-                    for (int i = 0; i < 160 && (!cards.ContainsKey(12) || cards[12].Children.Count == 3); i++) await Task.Delay(100);
-                    bool contextual = cards.TryGetValue(12, out var follow) && follow.Children.Count > 3;
+                    for (int i = 0; i < 160 && (!cards.ContainsKey(12) || cards[12].Children.Count == progressCount); i++) await Task.Delay(100);
+                    bool contextual = cards.TryGetValue(12, out var follow) && follow.Children.Count > progressCount;
                     report += $"\ncontextual={contextual} elapsed={timer.ElapsedMilliseconds}ms";
                     pass &= contextual;
                     var previous = journal.Load();

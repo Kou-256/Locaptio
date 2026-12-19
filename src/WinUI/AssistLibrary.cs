@@ -19,6 +19,8 @@ internal sealed class AssistLibrary
         ["カスタム"] = ["質問"]
     };
     public Dictionary<string, string> Prompts { get; set; } = new();
+    public bool CenterMainAnswers { get; set; }
+    public bool CenterPopupAnswers { get; set; }
     public int AnswerSeconds { get; set; } = 30;
     public int? PopupTransparency { get; set; }
     public int PopupOpacity { get; set; } = 100;
