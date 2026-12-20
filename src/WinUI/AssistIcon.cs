@@ -26,7 +26,11 @@ public sealed class AssistIcon : Grid
         UpdateColor();
     }
 
-    private void UpdateColor() => glyph.Stroke = new SolidColorBrush(kind == "scroll" ? Microsoft.UI.Colors.White : ActualTheme == ElementTheme.Light
+    private bool selected;
+    internal void SetSelected(bool value) { selected = value; UpdateColor(); }
+    private void UpdateColor() => glyph.Stroke = new SolidColorBrush(selected
+        ? (ActualTheme == ElementTheme.Light ? Microsoft.UI.Colors.White : Microsoft.UI.Colors.Black)
+        : kind == "scroll" ? Microsoft.UI.Colors.White : ActualTheme == ElementTheme.Light
         ? Windows.UI.Color.FromArgb(255, 18, 91, 143) : Windows.UI.Color.FromArgb(255, 135, 211, 255));
 
     internal bool HasPath => glyph.Data is not null;

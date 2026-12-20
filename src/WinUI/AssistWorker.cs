@@ -11,7 +11,7 @@ internal sealed record AssistEvent(long Id, int Revision, string English, bool F
 internal sealed record AssistUsage(int Requests, int Input, int Output, int Cached, double Cost, double Day, double Month, bool Estimated);
 internal sealed record AssistResult(AssistEvent Event, string Text, string Model, string Status, string Preview, long Ms, long First, AssistUsage Usage, string Original = "", string Evidence = "");
 
-internal sealed class AssistWorker(object config, Action<AssistResult> display, Action<string> status) : IDisposable
+internal sealed class AssistWorker(object config, Action<AssistResult> display, Action<string, bool> status) : IDisposable
 {
     internal static readonly string Binary = Path.Combine(AppContext.BaseDirectory, "locaptio-assist.exe");
     private readonly CancellationTokenSource stop = new();
@@ -29,8 +29,8 @@ internal sealed class AssistWorker(object config, Action<AssistResult> display, 
             catch (Exception) when (!stop.IsCancellationRequested) { }
             catch (Exception) { return; }
             if (stop.IsCancellationRequested) return;
-            if (attempt >= 2) { status("ワーカー停止。設定を再適用してください"); return; }
-            status("ワーカーを再起動します。履歴と利用量をリセットします");
+            if (attempt >= 2) { status("ワーカー停止。設定を再適用してください", true); return; }
+            status("ワーカーを再起動します。履歴と利用量をリセットします", false);
             await Task.Delay(500);
         }
     }

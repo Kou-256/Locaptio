@@ -1323,14 +1323,17 @@ public sealed partial class MainWindow : Window
                 finally { checkUpdates.IsEnabled = true; }
             };
             content.Children.Add(checkUpdates); content.Children.Add(settingsUpdateNotice);
-            Section("Live Assist", "本体の「Live Assist」で質問検知、資料参照、AI回答と利用量を管理します。");
+            Section("Live Assist", "回答の生成方法、小窓の表示、資料と接続先を設定します。");
+            var assistSlot = new StackPanel { MaxWidth = 740 };
+            content.Children.Add(assistSlot);
             var assistButton = AssistButton("Live Assist を開く");
             assistButton.Click += (_, e) => { window.Close(); AssistClick(this, e); };
-            content.Children.Add(assistButton);
+            content.Children.Insert(1, assistButton);
             Section("診断", "問題が起きたときの処理時間や実行デバイスを表示します。");
             Toggle("診断情報を表示", settings.Diagnostics, v => settings.Diagnostics = v);
             content.Children.Add(new TextBlock { Text = "設定は自動で記憶します。保存・録音は操作したときだけ行います。", TextWrapping = TextWrapping.Wrap });
             settingsNavigation = new SettingsNavigation(sections, Root.RequestedTheme, CaptionWindow.SurfaceBrush(mainView));
+            BindAssistSettings(window, settingsNavigation, assistSlot);
             window.Content = settingsNavigation.Root;
             window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Locaptio.ico"));
             var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;

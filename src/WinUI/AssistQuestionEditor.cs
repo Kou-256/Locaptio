@@ -22,7 +22,7 @@ public sealed partial class MainWindow
 
         TextBlock Text(string value, int size = 13)
         {
-            var t = new TextBlock { Text = value, TextAlignment = TextAlignment.Center, FontSize = size, TextWrapping = TextWrapping.Wrap };
+            var t = new TextBlock { Text = value, TextAlignment = TextAlignment.Left, FontSize = size, TextWrapping = TextWrapping.Wrap };
             panel.Children.Add(t);
             return t;
         }
@@ -35,7 +35,7 @@ public sealed partial class MainWindow
         }
         ToolbarPanel Row()
         {
-            var row = new ToolbarPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            var row = new ToolbarPanel { HorizontalAlignment = HorizontalAlignment.Left };
             panel.Children.Add(row);
             return row;
         }

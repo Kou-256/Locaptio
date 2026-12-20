@@ -4,23 +4,26 @@
    <ControlTemplate x:Key="AssistCheckTemplate" TargetType="CheckBox">
     <Grid Background="Transparent" ColumnSpacing="8" MinHeight="32">
      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
-     <Border Width="20" Height="20" BorderBrush="{TemplateBinding Foreground}" BorderThickness="1.5" CornerRadius="4">
-      <Path Data="M 1,7 L 5,11 L 14,1" Stroke="{TemplateBinding Foreground}" StrokeThickness="2.4"
-            StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-            HorizontalAlignment="Center" VerticalAlignment="Center"
-            Visibility="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}"/>
-     </Border>
+     <Grid Width="20" Height="20">
+      <Border BorderBrush="{ThemeResource ControlStrongStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4"/>
+      <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="4"
+              Visibility="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}">
+       <Path Data="M 1,6 L 5,10 L 12,2" Stroke="{ThemeResource TextOnAccentFillColorPrimaryBrush}" StrokeThickness="1.4"
+             StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+             HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+     </Grid>
      <ContentPresenter Grid.Column="1" Content="{TemplateBinding Content}" VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}"/>
     </Grid>
    </ControlTemplate>
    <DataTemplate x:Key="AssistEngineItem">
-    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="7">
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Spacing="7">
      <local:AssistIcon Kind="engine"/>
      <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
     </StackPanel>
    </DataTemplate>
    <DataTemplate x:Key="AssistPresetItem">
-    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="7">
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Spacing="7">
      <local:AssistIcon Kind="preset"/>
      <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
     </StackPanel>

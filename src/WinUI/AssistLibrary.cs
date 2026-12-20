@@ -4,8 +4,17 @@ using System.Xml.Linq;
 
 namespace Locaptio.WinUI;
 
+internal enum AssistSource { Unclassified, Personal, Company }
 internal sealed record AssistDoc(string Profile, string Name, string Text, bool Enabled, bool Shared = false,
-    string? Source = null, long WriteTime = 0, bool AutoUpdate = false);
+    string? Source = null, long WriteTime = 0, bool AutoUpdate = false, AssistSource SourceType = AssistSource.Unclassified)
+{
+    public static string SourceLabel(AssistSource type) => type switch
+    {
+        AssistSource.Personal => "自分の資料",
+        AssistSource.Company => "企業の資料",
+        _ => "未分類"
+    };
+}
 internal sealed class AssistLibrary
 {
     public Dictionary<string, string> SessionPrompts { get; set; } = new();
