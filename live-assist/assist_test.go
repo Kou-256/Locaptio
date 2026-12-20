@@ -60,7 +60,7 @@ func TestModes(t *testing.T) {
 	}
 }
 func TestJapanese(t *testing.T) {
-	d := search([]Doc{{"別件", "果実と野菜"}, {"研究", "ベイズ最適化で試行回数を削減"}}, sample)
+	d := search([]Doc{{Name: "別件", Text: "果実と野菜"}, {Name: "研究", Text: "ベイズ最適化で試行回数を削減"}}, sample)
 	if len(d) != 1 || d[0].Name != "研究" {
 		t.Fatal(d)
 	}
@@ -130,7 +130,7 @@ func BenchmarkQuestions(b *testing.B) {
 func BenchmarkSearch(b *testing.B) {
 	docs := make([]Doc, 100)
 	for i := range docs {
-		docs[i] = Doc{"研究", strings.Repeat(sample, 10)}
+		docs[i] = Doc{Name: "研究", Text: strings.Repeat(sample, 10)}
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

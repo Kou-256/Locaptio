@@ -112,7 +112,7 @@ func (set *QuestionSet) resolve(e Event) ([]Pair, []Doc, bool) {
 		for _, hit := range ranked[:count] {
 			p := hit.pair
 			if len(docs) < 3 && !seen[p.Question] {
-				docs = append(docs, Doc{set.Name + " / " + p.Question, clip(p.Answer, 900)})
+				docs = append(docs, Doc{Name: set.Name + " / " + p.Question, Text: clip(p.Answer, 900)})
 				seen[p.Question] = true
 			}
 		}

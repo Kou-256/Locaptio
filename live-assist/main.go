@@ -23,7 +23,20 @@ type Event struct {
 	English, SourceLanguage, Time                     string
 	AiCorrected, SourceCorrected, Final, Manual, Test bool
 }
-type Doc struct{ Name, Text string }
+type Doc struct {
+	Name, Text string
+	Role       string `json:"Role,omitempty"`
+}
+
+// 応募先の業務や今後の意欲を話す時だけ、求人票も検索対象にする。
+// 「当社に活かせる過去の経験」など実績を尋ねる場合は本人の資料を優先する。
+var companyQuestion = regexp.MustCompile("志望|志願|入社|当社|弊社|御社|貴社|企業|事業|募集|求人|応募|仕事|将来|今後|挑戦したい|働きたい|キャリア|会社|社風|配属|業務")
+var pastQuestion = regexp.MustCompile("経験|実績|成果|研究内容|これまで|今まで|過去|学生時代|自己紹介|自己[ＰP][ＲR]|取り組んだ|担当した|工夫した|達成した|強み|弱み")
+
+func personalEvidence(question string, reverse bool) bool {
+	return !reverse && (pastQuestion.MatchString(question) || !companyQuestion.MatchString(question))
+}
+
 type Config struct {
 	Contextual                                                                bool
 	Grounded                                                                  bool
@@ -378,7 +391,8 @@ func main() {
 		if reverse {
 			query = topic(strings.Join(recent(history), " "))
 		}
-		docs := index.search(query)
+		onlySelf := (c.Grounded || slices.Contains(c.Modes, "回答")) && personalEvidence(e.English, reverse)
+		docs := index.search(query, onlySelf)
 		fallback := c.Grounded && len(docs) == 0
 		history = append([]Event(nil), history...)
 		for i := range history {
@@ -430,6 +444,12 @@ func main() {
 		if c.SessionInstruction != "" && c.Practice == nil {
 			system += "\nこの面接での回答方針（資料の事実と出力形式を優先）：" + c.SessionInstruction
 		}
+		if c.QA == nil && c.Practice == nil && len(c.Docs) > 0 && !reverse && (c.Grounded || slices.Contains(modes, "回答")) {
+			system += "\n過去の実績・経験・数値はRoleが「自分の資料」の記載に限る。「企業の資料」「未分類」は応募先の事業や将来の希望の説明にのみ使い、応募者の経験に置き換えない。"
+			if !slices.ContainsFunc(docs, func(d Doc) bool { return d.Role == "自分の資料" }) {
+				system += "本人の実績は不明。過去の事実は述べず、これからの取り組み方を未来形で答える。"
+			}
+		}
 		if e.Test {
 			system = "Reply OK"
 			data = []byte("test")
@@ -441,7 +461,7 @@ func main() {
 			continue
 		}
 		if c.Grounded && !fallback {
-			r.Evidence = "参考 • " + docs[0].Name + "\n" + excerpt(docs[0].Text, query)
+			r.Evidence = "参考 • " + docs[0].Name + "（" + docs[0].Role + "）" + "\n" + excerpt(docs[0].Text, query)
 			r.Text = r.Evidence
 			send("資料を検索済み")
 		}

@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     config = dict(Version=1, Base="http://127.0.0.1:%d/v1" % server.server_port,
                   Model="mock", Key="mock-key", Modes=["回答", "即時要約"], Stream=True,
-                  Docs=[dict(Name="研究メモ", Text="ベイズ最適化で試行回数30%削減"),
+                  Docs=[dict(Name="研究メモ", Role="自分の資料", Text="ベイズ最適化で試行回数30%削減"),
                         dict(Name="無関連資料", Text="別件の契約書")],
                   Tokens=500, Timeout=4, InputPrice=1, OutputPrice=2, CachePrice=0.5, Budget=0.0001)
     event = dict(Id=1, Revision=2, Final=True, English="ベイズ最適化の効果を教えてください")
@@ -63,6 +63,15 @@ with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Handler)
     assert not run(sys.argv[1], tmp, focused, [notice])
     custom = run(sys.argv[1], tmp, dict(focused, SessionInstruction="最初に要点を話す", PreviewOnly=True), [event])
     assert "最初に要点を話す" in custom[-1]["Text"]
+    mixed = dict(focused, Docs=[
+        dict(Name="募集要項", Role="企業の資料", Text="研究と品質改善で年間500万円削減を目指す"),
+        dict(Name="未確認", Role="未分類", Text="研究で特許100件"),
+        dict(Name="ES", Role="自分の資料", Text="研究で蛍光体の測定装置を設計しました")])
+    work = run(sys.argv[1], tmp, mixed, [dict(event, English="あなたの研究内容を教えてください。")])[-1]["Preview"]
+    assert "蛍光体" in work and "500万円" not in work and "100件" not in work
+    job = run(sys.argv[1], tmp, mixed, [dict(event, English="入社後の品質改善にどう取り組みたいですか？")])[-1]["Preview"]
+    assert "企業の資料" in job and "500万円" in job
+    print("PASS: personal evidence excludes recruitment targets and unclassified references")
     general = dict(focused, Grounded=False)
     for docs in [[], config["Docs"]]:
         answer = run(sys.argv[1], tmp, dict(general, Docs=docs), [notice, event])
@@ -72,7 +81,7 @@ with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Handler)
     sequence = run(sys.argv[1], tmp, focused, [event, dict(notice, Revision=3)])
     assert [r["Status"] for r in sequence] == ["資料を検索済み", "local", "対象外"]
     assert "30%" in sequence[0]["Evidence"] and "無関連資料" not in sequence[1]["Preview"]
-    context_cfg = dict(focused, Contextual=True, History=3, Docs=[dict(Name="研究概要書", Text="ベイズ最適化で試行回数30%削減")])
+    context_cfg = dict(focused, Contextual=True, History=3, Docs=[dict(Name="研究概要書", Role="自分の資料", Text="ベイズ最適化で試行回数30%削減")])
     topic = dict(event, English="あなたの研究内容を")
     ask = dict(event, Id=2, English="教えてください。")
     for turns in ([dict(topic, English="研究内容を教え。"), dict(ask, English="てください。")],

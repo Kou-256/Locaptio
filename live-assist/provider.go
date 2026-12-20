@@ -38,7 +38,8 @@ func buildIndex(docs []Doc) docIndex {
 	for _, d := range docs {
 		r := []rune(d.Text)
 		for i := 0; i < len(r); i += 550 {
-			part := Doc{d.Name, string(r[i:min(i+600, len(r))])}
+			part := d
+			part.Text = string(r[i:min(i+600, len(r))])
 			id := len(idx.parts)
 			idx.parts = append(idx.parts, part)
 			for g, n := range grams(synonyms.Replace(norm(part.Name + " " + part.Text))) {
@@ -48,8 +49,8 @@ func buildIndex(docs []Doc) docIndex {
 	}
 	return idx
 }
-func search(docs []Doc, query string) []Doc { return buildIndex(docs).search(query) }
-func (idx docIndex) search(query string) []Doc {
+func search(docs []Doc, query string) []Doc { return buildIndex(docs).search(query, false) }
+func (idx docIndex) search(query string, onlySelf bool) []Doc {
 	scores := make([]float64, len(idx.parts))
 	for g := range grams(synonyms.Replace(norm(query))) {
 		entries := idx.postings[g]
@@ -63,7 +64,7 @@ func (idx docIndex) search(query string) []Doc {
 	}
 	var hits []int
 	for i, v := range scores {
-		if v > 0 {
+		if v > 0 && (!onlySelf || idx.parts[i].Role == "自分の資料") {
 			hits = append(hits, i)
 		}
 	}
