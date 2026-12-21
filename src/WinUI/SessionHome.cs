@@ -9,7 +9,7 @@ namespace Locaptio.WinUI;
 /// </summary>
 public sealed partial class MainWindow
 {
-    private const string StartTitle = "文字起こし（録音なし）／音声も残すときは「新規録音」、保存済みデータは「録音一覧」から";
+    private const string StartTitle = "文字起こし（録音なし）／音声も残すときは「新規録音」、保存済みデータは「録音・録画一覧」から";
     /// <summary>The user chose to continue after the text on screen instead of clearing it.</summary>
     private bool keepExistingText;
     /// <summary>Self-checks answer the close-review confirmation.</summary>
@@ -24,8 +24,8 @@ public sealed partial class MainWindow
         keepExistingText = false;
         if (history.Count == 0 && continuable is null) return true;
         // With a saved recording open, continuing it is a different choice from the remembered one: always ask.
-        if (continuable is null && settings.ExistingTextOnRecording == "keep") { keepExistingText = true; return true; }
-        if (continuable is null && settings.ExistingTextOnRecording == "clear") return await ConfirmTranscriptReplacementAsync(action + "のため、表示中のテキストをクリアします。");
+        if (!reviewingRecording && continuable is null && settings.ExistingTextOnRecording == "keep") { keepExistingText = true; return true; }
+        if (!reviewingRecording && continuable is null && settings.ExistingTextOnRecording == "clear") return await ConfirmTranscriptReplacementAsync(action + "のため、表示中のテキストをクリアします。");
         bool previousDialog = dialogOpen; dialogOpen = true;
         int choice; bool remember;
         try
@@ -42,7 +42,7 @@ public sealed partial class MainWindow
             content.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Text = $"{action}を始めます。表示中のテキスト（{history.Count} 件）をどうしますか？" });
             content.Children.Add(resume); content.Children.Add(keep); content.Children.Add(save); content.Children.Add(discard);
             content.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = .8, Text = "引き継いだテキストは画面と保存するテキストに残ります。録音・録画ファイルの文字起こしには、ここから話した内容が保存されます。" });
-            content.Children.Add(always);
+            if (!reviewingRecording) content.Children.Add(always);
             // Continuing is not remembered: it depends on which recording is open.
             void ShowAlways() { if (resume.IsChecked == true) always.IsChecked = false; always.Visibility = resume.IsChecked == true ? Visibility.Collapsed : Visibility.Visible; }
             ShowAlways(); resume.Checked += (_, _) => ShowAlways(); resume.Unchecked += (_, _) => ShowAlways();
@@ -87,7 +87,7 @@ public sealed partial class MainWindow
             var dialog = new ContentDialog
             {
                 XamlRoot = Root.XamlRoot, Title = title,
-                Content = $"見返し中の{kind}（{Path.GetFileName(Path.GetDirectoryName(playbackPath))}）と文章を閉じます。{kind}ファイルと文字起こしは削除せず、「録音一覧」からいつでも開けます。",
+                Content = $"見返し中の{kind}（{Path.GetFileName(Path.GetDirectoryName(playbackPath))}）と文章を閉じます。{kind}ファイルと文字起こしは削除せず、「録音・録画一覧」からいつでも開けます。",
                 PrimaryButtonText = "閉じる", CloseButtonText = "キャンセル", DefaultButton = ContentDialogButton.Primary, RequestedTheme = Root.RequestedTheme
             };
             return await dialog.ShowAsync() == ContentDialogResult.Primary && !closing;

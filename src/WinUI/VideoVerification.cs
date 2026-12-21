@@ -71,7 +71,7 @@ public sealed partial class MainWindow
             Check(new Locaptio.App.Settings().VideoMicrophone, "microphone on by default for video");
             // Synthetic captions while recording, spoken on the video's clock.
             captionStop = new();
-            UpdateCaption(new(1, 1, "画面録画のテストです。最初の発話。", null, true, Stopwatch.GetTimestamp(), 0, 0, "ja"));
+            UpdateCaption(new(1, 1, withAssist ? ProbeQuestion : "画面録画のテストです。最初の発話。", null, true, Stopwatch.GetTimestamp(), 0, 0, "ja"));
             await Task.Delay(1200);
             VideoPauseClick(VideoPauseButton, new RoutedEventArgs()); bool paused = videoPaused && recordingTranscript!.Paused;
             UpdateCaption(new(2, 1, "一時停止中の発話は動画に入りません。", null, true, Stopwatch.GetTimestamp(), 0, 0, "ja"));
@@ -89,6 +89,7 @@ public sealed partial class MainWindow
             Check(snapshot.Phrases.Length == 2 && Math.Abs(snapshot.Phrases[1].Seconds - expected) < .45, "pause excluded from the video clock: " + string.Join(", ", snapshot.Phrases.Select(p => $"{p.Seconds:F2}")));
             if (withAssist)
             {
+                await VerifyCaptureQuestionAsync();
                 Check(assistWorker != null && VideoRecording, "Live Assist active while recording");
                 CloseAssist();
                 Check(VideoRecording && VideoToggle.IsChecked == true, "video continues after closing Live Assist");
@@ -103,7 +104,11 @@ public sealed partial class MainWindow
             Check(reviewingRecording && playbackPath == recorded && RecordingLibrary.List(work).Any(r => r.AudioPath == recorded), "recording opens for review and is in the library");
 
             // 併用試験では自ウィンドウの録画と保存までに限定する。
-            if (withAssist) return;
+            if (withAssist)
+            {
+                Check(await VerifyCaptureRestartAsync(), "both capture buttons and next text prompt after video");
+                return;
+            }
 
             // Replay with the video on screen and the caption over it.
             Check(EnsurePlayback() && playbackReader is VideoPlaybackClock && VideoPanel.Visibility == Visibility.Visible, "video replay");

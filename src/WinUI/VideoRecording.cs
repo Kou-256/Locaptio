@@ -49,7 +49,7 @@ public sealed partial class MainWindow
         if (closing || !initialized) return;
         if (VideoRecording) { await StopAllAsync(); return; }
         SetVideoChecked(false);
-        if (dialogOpen || modelPreparationStop is not null || recordingStop is not null || exclusiveTask)
+        if (CaptureBusy || recordingStop is not null)
         {
             if (recordingStop is not null) Status("音声の録音を停止してから録画を始めてください。");
             return;
@@ -336,17 +336,25 @@ public sealed partial class MainWindow
             videoSwitchRequest = null;
             // Until the file is saved (and joined to a continued recording), a new recording cannot start.
             RecordToggle.IsEnabled = VideoToggle.IsEnabled = false;
-            if (run is not null) await StopVideoRunAsync(run);
-            ExcludeFromCapture(false);
-            videoRecorder = null; videoSource = null; videoPaused = false; videoChoice = null;
-            recordingStop?.Dispose(); recordingStop = null;
-            VideoControls.Visibility = LivePreviewFrame.Visibility = Visibility.Collapsed; LivePreview.Source = null; livePreviewBitmap = null;
-            RecordingLabel.Text = "● 録音中"; RecordingLabel.Foreground = RecordingRed;
-            if (parts.Count > 0) await JoinRecordedPartsAsync(parts, path, choice.Framerate);
-            if (File.Exists(path) && new FileInfo(path).Length > 0) await FinishRecordingIndexAsync(path);
-            else Status("録画ファイルが作成されませんでした。");
-            SetVideoChecked(false); RecordToggle.IsEnabled = VideoToggle.IsEnabled = true; RecordingIndicator.Visibility = Visibility.Collapsed;
-            StopButton.IsEnabled = captionStop is not null; StartButton.IsEnabled = !closing && captionStop is null;
+            finalizingRecording = true;
+            try
+            {
+                try { if (run is not null) await StopVideoRunAsync(run); }
+                finally
+                {
+                    videoRecorder = null; videoSource = null; videoPaused = false; videoChoice = null;
+                    recordingStop?.Dispose(); recordingStop = null;
+                    VideoControls.Visibility = LivePreviewFrame.Visibility = Visibility.Collapsed;
+                    LivePreview.Source = null; livePreviewBitmap = null;
+                    RecordingLabel.Text = "● 録音中"; RecordingLabel.Foreground = RecordingRed;
+                    ExcludeFromCapture(false);
+                }
+                if (parts.Count > 0) await JoinRecordedPartsAsync(parts, path, choice.Framerate);
+                if (File.Exists(path) && new FileInfo(path).Length > 0) await FinishRecordingIndexAsync(path);
+                else Status("録画ファイルが作成されませんでした。");
+            }
+            catch (Exception ex) { Status("録画の保存処理を完了できませんでした：" + ex.Message); ShowStatusDetails(pin: true); }
+            finally { ResetCaptureControls(); }
         }
     }
 

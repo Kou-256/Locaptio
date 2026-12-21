@@ -85,6 +85,8 @@ public sealed partial class MainWindow
             }
         };
         Root.Loaded += (_, _) => { if (!VerificationRun) FindInterruptedSession(); };
+        if (Environment.GetCommandLineArgs().Contains("--verify-capture-restart"))
+            Root.Loaded += async (_, _) => await VerifyInterruptedCaptureAsync();
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-transcript-tools")) await VerifyTranscriptToolsAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-real-tools")) await VerifyRealToolsAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-content-check")) await VerifyContentCheckAsync(); };
@@ -625,7 +627,7 @@ public sealed partial class MainWindow
             if (orphans.Length > 0 && SessionAutosave.TryLoad(orphans[0]) is not null) { File.Copy(orphans[0], pendingRecoveryPath, true); }
             foreach (string orphan in orphans) SessionAutosave.Discard(orphan);
             if (SessionAutosave.TryLoad(pendingRecoveryPath) is not { } snapshot) { SessionAutosave.Discard(pendingRecoveryPath); return; }
-            RecoveryNotice.Message = $"{snapshot.SavedAt:M月d日 H:mm} まで自動保存した {snapshot.Rows.Length} 件の発話があります" + (snapshot.RecordingPath is null ? "。" : "（録音中でした）。") + "アプリが正常に終了しなかったため残っています。";
+            RecoveryNotice.Message = $"{snapshot.SavedAt:M月d日 H:mm} まで自動保存した {snapshot.Rows.Length} 件の発話があります" + (snapshot.RecordingPath is null ? "。" : "（録音・録画中でした）。") + "アプリが正常に終了しなかったため残っています。";
             RecoveryNotice.IsOpen = true; RecoverMenuItem.IsEnabled = true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Status("自動保存データを確認できません: " + ex.Message); }
@@ -743,7 +745,10 @@ public sealed partial class MainWindow
         if (snapshot.Summary is { } summary) RestoreSummarySnapshot(summary, ids);
         RefreshBookmarks(); RenderCaptions(); SaveButton.IsEnabled = transcript.Count > 0; sessionDirty = true;
         SessionTitle.Text = "復元した文字起こし（未保存）／「テキスト保存」で保存、「開始」で続きを追加";
-        Status(audio is null ? "前回の文字起こしを復元しました。保存するまでは引き続き自動保存します。" : "文字起こしを復元しました。録音は再生できる状態に直しましたが、対応データがないため文章のみ表示しています: " + audio);
+        Status(audio is null ? snapshot.RecordingPath == null
+            ? "前回の文字起こしを復元しました。保存するまでは引き続き自動保存します。"
+            : "文字起こしを復元しました。中断された録音・録画ファイルは復元できませんでした。保存先を確認してください。"
+            : "文字起こしを復元しました。録音は再生できる状態に直しましたが、対応データがないため文章のみ表示しています: " + audio);
     }
 
     // ---- Subtitle export --------------------------------------------------------------------

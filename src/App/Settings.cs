@@ -261,6 +261,8 @@ public sealed class Settings
     }
     public void Save()
     {
+        if (Environment.GetCommandLineArgs().Any(a => a.StartsWith("--verify-")) &&
+            Environment.GetCommandLineArgs().Contains("--with-assist")) return;
         try { Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!); File.WriteAllText(FilePath, JsonSerializer.Serialize(this)); } catch { /* Read-only profile: keep settings in RAM. */ }
     }
 }

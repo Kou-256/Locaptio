@@ -16,7 +16,7 @@ public sealed partial class MainWindow
     private bool RequireOpenRecording(string action)
     {
         if (reviewingRecording && playbackDocument is not null && File.Exists(playbackPath) && recordingStop is null && captionStop is null) return true;
-        Status(action + "は、保存済みの録音を開いてから実行します。「録音一覧」から録音を選んでください。"); ShowStatusDetails();
+        Status(action + "は、保存済みの録音を開いてから実行します。「録音・録画一覧」から録音を選んでください。"); ShowStatusDetails();
         return false;
     }
 

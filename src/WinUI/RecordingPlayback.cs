@@ -276,7 +276,7 @@ public sealed partial class MainWindow
                 var content = new StackPanel { Spacing = 12 };
                 content.Children.Add(new TextBlock { Text = "音声とテキストをまとめて管理します。共有はZIPを作成し、ご自身で送信先を選べます。", TextWrapping = TextWrapping.Wrap });
                 content.Children.Add(list);
-                var library = new ContentDialog { XamlRoot = Root.XamlRoot, Title = "録音一覧・再生", Content = content, PrimaryButtonText = "開く", SecondaryButtonText = "別の音声…", CloseButtonText = "閉じる", IsPrimaryButtonEnabled = false, RequestedTheme = ElementTheme.Dark };
+                var library = new ContentDialog { XamlRoot = Root.XamlRoot, Title = "録音・録画一覧・再生", Content = content, PrimaryButtonText = "開く", SecondaryButtonText = "別の音声…", CloseButtonText = "閉じる", IsPrimaryButtonEnabled = false, RequestedTheme = ElementTheme.Dark };
                 string action = "";
                 var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                 foreach (var item in new[] { ("共有ZIPを作成…", "share"), ("移動…", "move"), ("削除…", "delete") })

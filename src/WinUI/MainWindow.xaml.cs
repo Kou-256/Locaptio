@@ -428,7 +428,7 @@ public sealed partial class MainWindow : Window
             }
             StatusText.Text = "停止しました。録音・Windowsライブキャプション・字幕を閉じました。";
         }
-        finally { stoppingAll = false; StopButton.IsEnabled = false; StartButton.IsEnabled = !closing; }
+        finally { stoppingAll = false; StopButton.IsEnabled = false; StartButton.IsEnabled = !closing; UpdateCommandStates(); }
     }
     private async Task StopAsync()
     {
@@ -798,7 +798,7 @@ public sealed partial class MainWindow : Window
     {
         if (updatingRecordToggle || closing || !initialized) return;
         if (RecordToggle.IsChecked != true) { await StopAllAsync(); return; }
-        if (dialogOpen || modelPreparationStop is not null) { SetRecordingChecked(recordingStop is not null); return; }
+        if (CaptureBusy || VideoRecording) { SetRecordingChecked(recordingStop != null && !VideoRecording); return; }
         dialogOpen = true;
         RecordToggle.IsEnabled = false; StartButton.IsEnabled = false; ModeSelector.IsEnabled = false; AudioSelector.IsEnabled = false;
         try
@@ -959,15 +959,29 @@ public sealed partial class MainWindow : Window
         var recorder = new AudioRecording(SelectedAudio()); recorder.Status += Status;
         try { await Task.Run(() => recorder.RunAsync(path, token)); StatusText.Text = "録音を保存しました: " + path; }
         catch (Exception ex) { StatusText.Text = "録音に失敗しました: " + ex.Message; ShowStatusDetails(pin: true); }
-        finally { RecordToggle.IsEnabled = VideoToggle.IsEnabled = false; recordingStop?.Dispose(); recordingStop = null; SyncLiveSummaryPane(); await FinishRecordingIndexAsync(path); SetRecordingChecked(false); RecordToggleText.Text = "新規録音"; RecordToggle.IsEnabled = VideoToggle.IsEnabled = !closing; RecordingIndicator.Visibility = Visibility.Collapsed; StopButton.IsEnabled = captionStop is not null; StartButton.IsEnabled = !closing && captionStop is null; }
+        finally
+        {
+            finalizingRecording = true;
+            RecordToggle.IsEnabled = VideoToggle.IsEnabled = false;
+            recordingStop?.Dispose(); recordingStop = null;
+            try { SyncLiveSummaryPane(); await FinishRecordingIndexAsync(path); }
+            catch (Exception ex) { Status("録音の保存処理を完了できませんでした：" + ex.Message); ShowStatusDetails(pin: true); }
+            finally { ResetCaptureControls(); }
+        }
     }
     private async Task StopRecordingAsync()
     {
-        RecordToggle.IsEnabled = false;
         var stop = recordingStop; var task = recordingTask;
-        if (stop is not null) await stop.CancelAsync();
-        if (task is not null) await task;
-        RecordToggle.IsEnabled = true;
+        try
+        {
+            if (stop is not null) await stop.CancelAsync();
+            if (task is not null) await task;
+        }
+        finally
+        {
+            if (recordingTask == task) recordingTask = null;
+            UpdateCommandStates();
+        }
     }
     private void UpdateDiagnostics()
     {
@@ -1264,7 +1278,7 @@ public sealed partial class MainWindow : Window
             var format = new DownwardSelector { OwnerWindow = window, HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = new[] { "WAV（無圧縮）", "MP3", "M4A（AAC）" }, SelectedIndex = settings.RecordingFormat == "mp3" ? 1 : settings.RecordingFormat == "m4a" ? 2 : 0 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(format, "録音ファイル形式");
             format.SelectionChanged += (_, _) => { settings.RecordingFormat = format.SelectedIndex == 1 ? "mp3" : format.SelectedIndex == 2 ? "m4a" : "wav"; settings.Save(); }; content.Children.Add(format);
-            content.Children.Add(new TextBlock { Text = "録音・録画を始めるときに表示中のテキストがある場合" });
+            content.Children.Add(new TextBlock { Text = "録音・録画開始時のテキスト（保存済みの録音・録画を表示中は毎回確認）" });
             var existingText = new DownwardSelector { OwnerWindow = window, HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = new[] { "毎回確認する", "引き継いで、続きに記録する", "クリアする（保存するか確認）" }, SelectedIndex = settings.ExistingTextOnRecording == "keep" ? 1 : settings.ExistingTextOnRecording == "clear" ? 2 : 0 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(existingText, "録音・録画開始時の表示中のテキスト");
             existingText.SelectionChanged += (_, _) => { settings.ExistingTextOnRecording = existingText.SelectedIndex == 1 ? "keep" : existingText.SelectedIndex == 2 ? "clear" : "ask"; settings.Save(); };

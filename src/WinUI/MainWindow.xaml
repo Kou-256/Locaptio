@@ -63,7 +63,7 @@
     <MenuFlyoutItem x:Name="ClearMenuItem" Text="表示中の文章をクリア" Click="ClearClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
    </MenuBarItem>
    <MenuBarItem Title="録音・AI(R)">
-    <MenuFlyoutItem Text="録音一覧・再生…" Click="OpenRecordingClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
+    <MenuFlyoutItem Text="録音・録画一覧・再生…" Click="OpenRecordingClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
     <MenuFlyoutItem x:Name="RetranscribeMenuItem" Text="別のモデルで再文字起こし…" Click="RetranscribeClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72C;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
     <MenuFlyoutItem x:Name="SyncMenuItem" Text="音声と文章の同期を改善（単語時刻を付ける）…" Click="ImproveTimingClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE916;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
     <MenuFlyoutItem x:Name="VersionsMenuItem" Text="文字起こしの版を比較・切り替え…" Click="VersionsClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE81C;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
@@ -105,7 +105,7 @@
    <Button x:Name="ClearButton" Click="ClearClick" IsEnabled="False" AutomationProperties.Name="クリア" ToolTipService.ToolTip="表示中の文章を消します。消す前に保存するか確認します。見返し中の録音・録画も閉じます。保存済みの録音やファイルは削除しません。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE74D;"/><TextBlock Text="クリア"/></StackPanel></Button>
    <Button x:Name="HomeButton" Click="HomeClick" IsEnabled="False" AutomationProperties.Name="ホーム" ToolTipService.ToolTip="最初の画面に戻ります。見返し中の録音・録画と文章を閉じます（ファイルは削除しません）。保存していない文章は、閉じる前に保存するか確認します。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE80F;"/><TextBlock Text="ホーム"/></StackPanel></Button>
    <Button x:Name="CaptionButton" Click="CaptionClick" AutomationProperties.Name="字幕ウィンドウ" ToolTipService.ToolTip="キャプションだけのウィンドウを開閉します。移動は字幕の背景をドラッグしてください。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE7F0;"/><TextBlock x:Name="CaptionButtonText" Text="字幕"/></StackPanel></Button>
-   <ToggleButton x:Name="RecordToggle" Checked="RecordChanged" Unchecked="RecordChanged" AutomationProperties.Name="新規録音" ToolTipService.ToolTip="新しい録音を専用フォルダーに保存します。もう一度押すと録音・文字起こしを停止します。保存済みデータは録音一覧から開いてください。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE7C8;" Foreground="#FF7A7A"/><TextBlock x:Name="RecordToggleText" Text="新規録音"/></StackPanel></ToggleButton>
+   <ToggleButton x:Name="RecordToggle" Checked="RecordChanged" Unchecked="RecordChanged" AutomationProperties.Name="新規録音" ToolTipService.ToolTip="新しい録音を専用フォルダーに保存します。もう一度押すと録音・文字起こしを停止します。保存済みデータは録音・録画一覧から開いてください。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE7C8;" Foreground="#FF7A7A"/><TextBlock x:Name="RecordToggleText" Text="新規録音"/></StackPanel></ToggleButton>
    <ToggleButton x:Name="VideoToggle" Click="VideoToggleClick" AutomationProperties.Name="新規録画" ToolTipService.ToolTip="画面全体または選んだウィンドウを、音声と一緒にMP4で録画します。録画しながら文字起こしもでき、あとから字幕付き動画を書き出せます。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE714;" Foreground="#FF7A7A"/><TextBlock x:Name="VideoToggleText" Text="新規録画"/></StackPanel></ToggleButton>
    <SplitButton x:Name="BookmarkButton" Click="BookmarkClick" MinHeight="32" Padding="10,4" FontSize="14" AutomationProperties.Name="ブックマークを付ける" ToolTipService.ToolTip="いまの時刻・発話に印を付けます（Ctrl+B）。▼で「後で確認」などの種類を選べます。録音中は聞き直し位置として保存します。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon x:Name="BookmarkButtonIcon" Glyph="&#xE735;" Foreground="#F5B942"/><TextBlock x:Name="BookmarkButtonText" Text="重要"/></StackPanel></SplitButton>
    <Button x:Name="SaveButton" Click="SaveClick" IsEnabled="False" AutomationProperties.Name="テキスト保存" ToolTipService.ToolTip="表示中の文字起こしをテキストファイルに保存します。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE74E;"/><TextBlock Text="テキスト保存"/></StackPanel></Button>
@@ -122,7 +122,7 @@
      </MenuFlyout>
     </DropDownButton.Flyout>
    </DropDownButton>
-   <Button x:Name="LibraryButton" Click="OpenRecordingClick" AutomationProperties.Name="録音一覧・再生" ToolTipService.ToolTip="保存済みの音声とテキストを開きます。新しい録音は開始しません。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE8B7;"/><TextBlock Text="録音一覧"/></StackPanel></Button>
+   <Button x:Name="LibraryButton" Click="OpenRecordingClick" AutomationProperties.Name="録音・録画一覧・再生" ToolTipService.ToolTip="保存済みの音声・動画と文字起こしを開きます。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE8B7;"/><TextBlock Text="録音・録画一覧"/></StackPanel></Button>
    <Button x:Name="ImportButton" Click="ImportAudioClick" AutomationProperties.Name="音声ファイル読込" ToolTipService.ToolTip="MP3・M4A・WAVの音声やMP4・MOVなどの動画をローカルで文字起こし。ドラッグ＆ドロップにも対応。原本は変更しません。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE8E5;"/><TextBlock Text="ファイル読込"/></StackPanel></Button>
    <local:FeatureSwitch x:Name="AiCorrectionToggle" Label="AI補正" MinWidth="0" Click="AiCorrectionChanged" AutomationProperties.Name="文字起こしをAIで補正" ToolTipService.ToolTip="文字起こしをローカルAIで補正します。Windows連携は即時反映、Whisperは次回の開始から。LLM環境・既定モデルがない場合は初回のみ自動取得します（ネット接続・数GBの空き容量が必要）。"/>
    <local:FeatureSwitch x:Name="LiveSummaryToggle" Label="ライブ要約" MinWidth="0" Click="LiveSummaryToggleClick" AutomationProperties.Name="ライブ要約" ToolTipService.ToolTip="録音・文字起こし中に、数分ごとの発話をローカルAIが要約して右の欄に追加します。長くなると古いまとまりは「ここまでの流れ」にまとめ直します。録音中でもON/OFFできます。"/>
@@ -137,7 +137,7 @@
   <Button x:Name="ToolbarCollapseButton" Grid.Column="1" VerticalAlignment="Top" MinHeight="32" Padding="8,4" CornerRadius="4" Click="ToolbarCollapseClick" AutomationProperties.Name="メニューを折りたたむ" ToolTipService.ToolTip="言語・音声の選択とボタンの列を折りたたみます（Ctrl+Shift+M）"><FontIcon x:Name="ToolbarCollapseGlyph" Glyph="&#xE70E;" FontSize="14"/></Button>
   </Grid>
   <StackPanel Grid.Row="2" Spacing="4">
-  <TextBlock x:Name="SessionTitle" Text="文字起こし（録音なし）／音声も残すときは「新規録音」、保存済みデータは「録音一覧」から" FontSize="11" TextWrapping="Wrap"/>
+  <TextBlock x:Name="SessionTitle" Text="文字起こし（録音なし）／音声も残すときは「新規録音」、保存済みデータは「録音・録画一覧」から" FontSize="11" TextWrapping="Wrap"/>
   <Grid x:Name="RecordingIndicator" Visibility="Collapsed" ColumnSpacing="8">
    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <Border x:Name="LivePreviewFrame" Visibility="Collapsed" Width="160" Height="90" CornerRadius="4" Background="Black" BorderBrush="#FF8F8F" BorderThickness="1" ToolTipService.ToolTip="録画中の映像（プレビュー）">
