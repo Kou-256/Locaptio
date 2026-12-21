@@ -231,7 +231,7 @@ public sealed partial class MainWindow
         var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Locaptio", "assist.json");
         bool verify = Environment.GetCommandLineArgs().Contains("--verify-live-assist");
         bool isolated = verify || Environment.GetCommandLineArgs().Contains("--with-assist");
-        if (isolated) file = Path.Combine(root, "artifacts", "assist-test.json");
+        if (isolated) file = Path.Combine(root, "artifacts", verify ? "assist-test.json" : $"capture-test-{Environment.ProcessId}.json");
         AssistLibrary lib;
         try { lib = (!isolated || Environment.GetCommandLineArgs().Contains("--verify-assist-restore")) && File.Exists(file) ? JsonSerializer.Deserialize<AssistLibrary>(File.ReadAllText(file))! : new(); }
         catch { Status("assist.json を読み込めません"); return; }
@@ -1192,7 +1192,17 @@ public sealed partial class MainWindow
         });
         filter.TextChanged += (_, _) => { if (!syncing) RenderDocuments(); };
         ListDocs();
-        void OpenDocuments() => ShowEditor("資料管理", documents);
+        void OpenDocuments()
+        {
+            var window = ShowEditor("資料管理", documents);
+            if (window.Content is ScrollViewer view && !view.AllowDrop)
+            {
+                view.AllowDrop = true;
+                view.AddHandler(UIElement.DragOverEvent, new DragEventHandler(AudioDragOver), true);
+                view.AddHandler(UIElement.DropEvent, new DragEventHandler(AudioDrop), true);
+            }
+        }
+        dropDocuments = paths => ImportDocuments(false, !assistEditors.ContainsKey(documents), paths);
         async Task ClassifyDocuments(AssistDoc[] pending)
         {
             void Report(string message) => state.Text = docStatus.Text = message;
@@ -1245,9 +1255,13 @@ public sealed partial class MainWindow
             try { await ClassifyDocuments(lib.Docs.Where(d => d.SourceType == AssistSource.Unclassified).ToArray()); }
             finally { importing = false; }
         });
-        async Task ImportDocuments(bool folder, bool fromMain)
+        async Task ImportDocuments(bool folder, bool fromMain, string[]? dropped = null)
         {
-            if (importing) return;
+            if (importing || !CanLeavePreview())
+            {
+                CompletionToast(importing ? "資料の処理中です。完了後に再度お試しください" : docStatus.Text, documents, true);
+                return;
+            }
             importing = true;
             bool auto = importType.SelectedIndex == automatic;
             var importSource = auto ? AssistSource.Unclassified : (AssistSource)importType.SelectedIndex;
@@ -1257,7 +1271,8 @@ public sealed partial class MainWindow
                 var owner = fromMain ? AppWindow.Id : assistEditors[documents].AppWindow.Id;
                 string? directory = null;
                 string[] paths = [];
-                if (folder)
+                if (dropped != null) paths = dropped;
+                else if (folder)
                 {
                     var picker = new FolderPicker(owner) { Title = $"「{session}」に追加するフォルダ（サブフォルダを含む）" };
                     if (await picker.PickSingleFolderAsync() is not { } item) return;
@@ -1273,9 +1288,10 @@ public sealed partial class MainWindow
                 }
                 docStatus.Text = state.Text = $"「{session}」に資料を読み込み中…";
                 var batch = await Task.Run(() => directory != null ? AssistLibrary.ReadFolder(session, directory)
-                    : AssistLibrary.ReadDocuments(session, paths));
+                    : AssistLibrary.ReadPaths(session, paths));
                 if (closing) return;
                 if (lib.ActiveSession != session) { docStatus.Text = state.Text = "セッションが変わったため取り込みを中止しました"; return; }
+                if (!CanLeavePreview()) return;
                 if (fromMain) OpenDocuments();
                 int updated = 0;
                 var next = lib.Docs.ToList();
@@ -1300,8 +1316,15 @@ public sealed partial class MainWindow
                 }
                 if (batch.Errors.Count > 0) docStatus.Text += $"  •  未読込 {batch.Errors.Count} 件（{string.Join("、", batch.Errors.Take(3))}）";
                 state.Text = docStatus.Text;
+                CompletionToast(batch.Items.Count == 0 ? docStatus.Text :
+                    $"資料の読み込み完了　追加 {batch.Items.Count - updated} 件・更新 {updated} 件" +
+                    (batch.Errors.Count > 0 ? $"・未読込 {batch.Errors.Count} 件" : ""), documents, batch.Items.Count == 0 || batch.Errors.Count > 0);
             }
-            catch { state.Text = docStatus.Text = "資料を読み込めませんでした。ファイルとアクセス権を確認してください。"; }
+            catch
+            {
+                state.Text = docStatus.Text = "資料を読み込めませんでした。ファイルとアクセス権を確認してください。";
+                CompletionToast(docStatus.Text, documents, true);
+            }
             finally { importing = false; }
         }
         Add(docTools, "資料を追加", async () => await ImportDocuments(false, true));
@@ -2223,7 +2246,7 @@ public sealed partial class MainWindow
         bool HasReferences() => lib.References().Any();
         void ChooseDefault()
         {
-            provider.SelectedIndex = File.Exists(LlmModelFile) ? 1 : 0;
+            provider.SelectedIndex = (verify || !isolated) && File.Exists(LlmModelFile) ? 1 : 0;
             SetGrounded(HasReferences());
         }
         if (!verify) ChooseDefault();
@@ -2464,6 +2487,16 @@ public sealed partial class MainWindow
                     File.WriteAllText(Path.Combine(folder, "空.txt"), "");
                     File.WriteAllText(Path.Combine(folder, "対象外.bin"), "除外");
                     var batch = AssistLibrary.ReadFolder("A社", folder);
+                    importType.SelectedIndex = (int)AssistSource.Personal;
+                    await RouteDropAsync([Path.Combine(folder, "概要.txt"), Path.Combine(folder, "研究")], false);
+                    bool dropOk = lib.Docs.Count == 2 && lib.Docs.All(d => d.SourceType == AssistSource.Personal) &&
+                        completionNotice?.IsOpen == true && !exclusiveTask;
+                    await RouteDropAsync([folder], true);
+                    dropOk &= lib.Docs.Count == 2 && completionNotice?.IsOpen == true;
+                    report += $"\ndropAndToast={dropOk}";
+                    pass &= dropOk;
+                    CloseEditor(documents);
+                    importType.SelectedIndex = automatic;
                     bool sessionsOk = batch.Items.Count == 2 && batch.Errors.Count == 1 &&
                         batch.Items.Select(d => d.Name).Distinct().Count() == 2;
                     var legacy = new AssistLibrary { Docs = batch.Items.ToList() };

@@ -9,13 +9,34 @@ namespace Locaptio.WinUI;
 
 public sealed partial class MainWindow
 {
+    private Func<string[], Task>? dropDocuments;
+    private static bool IsDocument(string path) =>
+        AssistLibrary.Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
+    private async Task RouteDropAsync(string[] paths, bool documentsOnly)
+    {
+        if (paths.Length > 0 && paths.All(p => IsDocument(p) || Directory.Exists(p)))
+        {
+            if (AssistPane.Child == null) InitializeAssist(open: false);
+            if (dropDocuments != null) await dropDocuments(paths);
+            return;
+        }
+        if (!documentsOnly && paths.Length == 1 &&
+            PlaybackClock.AudioExtensions.Concat(PlaybackClock.VideoExtensions).Contains(Path.GetExtension(paths[0]).ToLowerInvariant()))
+        {
+            await ImportAudioPathAsync(paths[0]);
+            return;
+        }
+        Status("資料・フォルダと音声・動画は別々にドロップしてください。音声・動画は本体に1件ずつ追加できます。");
+        ShowStatusDetails(pin: true);
+    }
     private async void ImportAudioClick(object sender, RoutedEventArgs e) => await ImportAudioPathAsync(null);
     private void AudioDragOver(object sender, DragEventArgs e)
     {
         if (!dialogOpen && !closing && e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
         {
             e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
-            e.DragUIOverride.Caption = "音声・動画ファイルを文字起こし（MP3 / M4A / WAV / MP4 / MOV など）";
+            e.DragUIOverride.Caption = ReferenceEquals(sender, Root) ? "資料・フォルダはLive Assistへ、音声・動画は文字起こしへ" : "Live Assist に資料を追加";
         }
         e.Handled = true;
     }
@@ -25,10 +46,9 @@ public sealed partial class MainWindow
         if (dialogOpen || closing) return;
         try
         {
-            var files = (await e.DataView.GetStorageItemsAsync()).OfType<Windows.Storage.StorageFile>().ToArray();
-            if (files.Length != 1 || !PlaybackClock.AudioExtensions.Concat(PlaybackClock.VideoExtensions).Contains(Path.GetExtension(files[0].Path).ToLowerInvariant()))
-            { Status("音声（MP3・M4A・WAV）か動画（MP4・MOV・M4V・WMV・AVI・MKV）のファイルを1つずつドロップしてください。"); ShowStatusDetails(pin: true); return; }
-            await ImportAudioPathAsync(files[0].Path);
+            if (!e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems)) return;
+            var items = await e.DataView.GetStorageItemsAsync();
+            await RouteDropAsync(items.Select(item => item.Path).ToArray(), !ReferenceEquals(sender, Root));
         }
         catch (Exception ex) { Status("ドロップしたファイルを読み込めません: " + ex.Message); ShowStatusDetails(pin: true); }
     }
@@ -116,7 +136,7 @@ public sealed partial class MainWindow
                 await shown.Task;
                 if (DateTime.UtcNow >= nextSave) { await RecordingTranscript.SaveAsync(audio, Document()); nextSave = DateTime.UtcNow.AddSeconds(5); }
             }, value => ((IProgress<double>)progress).Report(value), token, worker.Translation, correction, dictionary.Apply), token);
-            StatusText.Text = "ファイルの文字起こしが完了しました。録音一覧から検索・再生できます。";
+            StatusText.Text = "ファイルの文字起こしが完了しました。録音・録画一覧から検索・再生できます。";
         }
         catch (OperationCanceledException) { StatusText.Text = "ファイル文字起こしを中止しました。認識済みの文章は保存します。"; }
         catch (Exception ex) { StatusText.Text = "ファイル文字起こしに失敗しました: " + ex.Message; string log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Locaptio", "logs", "file-import-error.txt");

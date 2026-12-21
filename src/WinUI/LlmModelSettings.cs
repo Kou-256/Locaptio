@@ -95,6 +95,7 @@ public sealed partial class MainWindow
                     state.Text = value.Stage;
                 });
                 await LocalLlmPreparation.EnsureAsync(folder, chosen.PathIn(folder), settings.CpuOnly || settings.InferenceDevice == "cpu", Report, request.Token);
+                CompletionToast($"{chosen.Name} のダウンロードが完了しました", content);
                 Finish($"{chosen.Name} のダウンロードが完了しました。次回のStart・AI要約からこのモデルを使います。");
             }
             catch (OperationCanceledException) { Finish("ダウンロードを中止しました。途中までのデータは残し、次回は続きからダウンロードします。"); }

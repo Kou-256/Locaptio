@@ -73,6 +73,7 @@ public sealed partial class MainWindow
                     await SummaryLlmAsync(token);
                     toolLlmUsed = System.Diagnostics.Stopwatch.GetTimestamp();
                 }
+                if (!closing && missing) CompletionToast("ローカルAIの準備が完了しました");
                 if (!closing && missing) Status("AI機能の準備が完了しました。" + (captionStop is null ? "開始するとすぐにAI補正・ライブ要約を使えます。" : ""));
                 liveSummaryNoModelShown = false;
             }

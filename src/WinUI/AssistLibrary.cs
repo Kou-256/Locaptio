@@ -87,6 +87,27 @@ internal sealed class AssistLibrary
         return (imported, errors);
     }
 
+    internal static (List<AssistDoc> Items, List<string> Errors) ReadPaths(string session, string[] paths)
+    {
+        if (paths.Length == 1 && Directory.Exists(paths[0])) return ReadFolder(session, paths[0]);
+        var result = ReadDocuments(session, paths.Where(p => !Directory.Exists(p)));
+        foreach (var folder in paths.Where(Directory.Exists))
+        {
+            var batch = ReadFolder(session, folder);
+            string prefix = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
+            result.Items.AddRange(batch.Items.Select(d => d with { Name = Path.Combine(prefix, d.Name) }));
+            result.Errors.AddRange(batch.Errors);
+        }
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        result.Items.RemoveAll(d =>
+        {
+            if (names.Add(d.Name)) return false;
+            result.Errors.Add(d.Name + "（同名資料が重複）");
+            return true;
+        });
+        return result;
+    }
+
     internal static (List<AssistDoc> Items, List<string> Errors) ReadFolder(string session, string folder) =>
         ReadDocuments(session, Directory.EnumerateFiles(folder, "*", new EnumerationOptions
         {
