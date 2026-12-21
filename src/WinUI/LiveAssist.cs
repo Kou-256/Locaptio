@@ -60,10 +60,22 @@ public sealed partial class MainWindow
 
     private static string AssistName(Button button) => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(button);
 
-    // アイコンと文字列を同じ領域で中央に配置。状態切替時も読み上げ名を同期する。
+    // 操作パネルの各列はセレクターと同じ余白で揃える。再描画時も配置を維持する。
+    private static void AlignAssistAction(ContentControl button)
+    {
+        if (button.Content is not Grid group) return;
+        button.HorizontalAlignment = HorizontalAlignment.Stretch;
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        button.Padding = new Thickness(10, 0, 10, 0);
+        group.HorizontalAlignment = HorizontalAlignment.Stretch;
+        group.ColumnSpacing = 7;
+        ((TextBlock)group.Children[1]).TextAlignment = TextAlignment.Left;
+    }
+
     private static void SetAssistContent(ContentControl button, string text)
     {
         if (button.Content is Grid && Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(button) == text) return;
+        bool aligned = button.Content is Grid && button.HorizontalContentAlignment == HorizontalAlignment.Stretch;
         string kind = text switch
         {
             "開始" or "会話開始" or "手動実行" => "play",
@@ -114,6 +126,7 @@ public sealed partial class MainWindow
         Grid.SetColumn(label, 1);
         group.Children.Add(label);
         button.Content = group;
+        if (aligned) AlignAssistAction(button);
     }
 
     private void CloseAssistEditors()
@@ -483,9 +496,9 @@ public sealed partial class MainWindow
         header.ColumnDefinitions.Add(new());
         header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         top.Children.Add(header);
-        var titleBar = new ToolbarPanel { Columns = 5, CellMinimum = 102 };
+        var titleBar = new ToolbarPanel { Columns = 5, CellMinimum = 108 };
         header.Children.Add(titleBar);
-        var title = new TextBlock { Text = "Live Assist", FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, Height = AssistControlHeight, Padding = new Thickness(0, 6, 0, 0),
+        var title = new TextBlock { Text = "Live Assist", FontSize = 14, HorizontalAlignment = HorizontalAlignment.Left, Height = AssistControlHeight, Padding = new Thickness(0, 6, 0, 0),
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         titleBar.Children.Add(title);
         var close = new Button { Content = new AssistIcon { Kind = "close" }, HorizontalAlignment = HorizontalAlignment.Right,
@@ -1724,7 +1737,7 @@ public sealed partial class MainWindow
         ReadingSlider("回答の文字サイズ", 16, 48, (int)floatingAnswer.FontSize, 2, n => Zoom(n - settings.AssistAnswerSize));
         var manual = Box(optional, "手動入力（空欄で直近の発話を使用）");
         sessionInput = manual;
-        var tools = new ToolbarPanel { HorizontalAlignment = HorizontalAlignment.Left };
+        var tools = new ToolbarPanel { Columns = 4, CellMinimum = 148 };
         optional.Children.Add(tools);
         var archive = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
         var releasePrompt = AssistButton("プロンプトを解除");
@@ -1992,7 +2005,7 @@ public sealed partial class MainWindow
         var clearAll = AssistButton("履歴を削除");
         tools.Children.Add(clearAll);
         var confirmClear = AssistButton("自動保存した履歴をすべて削除");
-        tools.Children.Add(confirmClear);
+        optional.Children.Add(confirmClear);
         confirmClear.Visibility = Visibility.Collapsed;
         clearAll.Click += (_, _) => confirmClear.Visibility = confirmClear.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         confirmClear.Click += (_, _) =>
@@ -2193,6 +2206,10 @@ public sealed partial class MainWindow
         Add(detailsActions, "面接準備・振り返り", OpenInterview);
         Add(importRow, "面接準備", OpenInterview);
         optional.Children.Insert(optional.Children.IndexOf(tools) + 1, historyStatus);
+        var actionRows = new[] { titleBar, secondary, quick, sessionRow, docTools, tools };
+        foreach (var button in actionRows.SelectMany(row => row.Children).Where(c => c is Button or Microsoft.UI.Xaml.Controls.Primitives.ToggleButton)
+                     .Cast<ContentControl>().Append(releasePrompt).Append(confirmClear))
+            AlignAssistAction(button);
         // 本体の入力・録音セッションとは独立。再表示時もクラウド送信は明示操作まで再開しない。
         applyPreset = () => { try { Start(); } catch { Stop(); } };
         resumeAssist = () =>
@@ -2303,12 +2320,14 @@ public sealed partial class MainWindow
                 bool aligned = Math.Abs(corner.X + close.ActualWidth - header.ActualWidth) < 1 && Math.Abs(corner.Y) < 1 &&
                     actions.Children.Concat(tools.Children).Append(close).OfType<Button>()
                         .Where(b => b.Visibility == Visibility.Visible).All(b => b.ActualHeight == AssistControlHeight);
-                foreach (var b in actions.Children.Concat(secondary.Children).Concat(quick.Children).Concat(docTools.Children)
-                    .OfType<Button>().Where(b => b.Visibility == Visibility.Visible))
+                foreach (var b in actionRows.SelectMany(row => row.Children)
+                    .Where(c => c is Button or Microsoft.UI.Xaml.Controls.Primitives.ToggleButton)
+                    .Cast<ContentControl>().Where(b => b.Visibility == Visibility.Visible))
                 {
                     if (b.Content is not Grid group || group.Children[0] is not AssistIcon { HasPath: true }) { aligned = false; break; }
                     var left = group.TransformToVisual(b).TransformPoint(default).X;
-                    aligned &= Math.Abs(left + group.ActualWidth / 2 - b.ActualWidth / 2) <= 1;
+                    aligned &= Math.Abs(left - 11) <= 1 && b.ActualHeight == AssistControlHeight &&
+                        group.Children[1] is TextBlock { TextAlignment: TextAlignment.Left };
                 }
                 report += $"\naligned={aligned}";
                 pass &= tabs && aligned;
