@@ -110,7 +110,7 @@ public sealed partial class MainWindow
         content.Children.Add(selector); content.Children.Add(explanation); content.Children.Add(state);
         var actions = new ToolbarPanel { HorizontalAlignment = HorizontalAlignment.Left }; actions.Children.Add(download); actions.Children.Add(cancel);
         content.Children.Add(actions); content.Children.Add(progress); content.Children.Add(customPanel);
-        content.Children.Add(new TextBlock { TextAlignment = TextAlignment.Left, TextWrapping = TextWrapping.Wrap, FontSize = 12, Text =
-            "選択は自動保存され、本体のAI機能と共有されます。使用中の場合は文字起こしを停止し、再開後にLive Assist設定の「適用」を押してください。" });
+        content.Children.Add(new TextBlock { TextAlignment = TextAlignment.Left, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Stretch, FontSize = 12, Text =
+            "モデルの選択は自動保存され、本体のAI機能にも反映されます。\n文字起こし中に変更した場合は、文字起こしを再開してからLive Assist設定の「適用」を押してください。" });
     }
 }

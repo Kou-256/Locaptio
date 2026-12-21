@@ -250,7 +250,7 @@ public sealed partial class MainWindow
             }
         };
 
-        TextBlock Label(string s) => new() { Text = s, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        TextBlock Label(string s) => new() { Text = s, TextAlignment = TextAlignment.Left, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         ToolbarPanel Row(StackPanel panel)
         {
             var row = new ToolbarPanel { HorizontalAlignment = HorizontalAlignment.Center };
@@ -982,6 +982,10 @@ public sealed partial class MainWindow
             return choice;
         }
         var importType = SourceChoice(Row(documents), "新規取り込みの種類");
+        int automatic = sourceLabels.Length;
+        importType.ItemsSource = sourceLabels.Append("AIで自動判別").ToArray();
+        importType.SelectedIndex = automatic;
+        documents.Children.Add(Label("端末内のローカルAIが本文から判別します。判断が難しい資料は未分類のまま残ります。"));
         var importRow = Row(documents);
         documents.Children.Add(docStatus);
         var filter = new TextBox { PlaceholderText = "資料名・本文を検索" };
@@ -1022,7 +1026,7 @@ public sealed partial class MainWindow
         void PreviewDocument()
         {
             var d = Selected();
-            sourceType.SelectedIndex = d == null ? importType.SelectedIndex : (int)d.SourceType;
+            sourceType.SelectedIndex = d == null ? (importType.SelectedIndex == automatic ? 0 : importType.SelectedIndex) : (int)d.SourceType;
             docName.Text = d?.Name ?? "";
             content.Text = d?.Text ?? "";
             enabled.IsChecked = d?.Enabled ?? true;
@@ -1143,11 +1147,64 @@ public sealed partial class MainWindow
         filter.TextChanged += (_, _) => { if (!syncing) ListDocs(Selected()?.Name); };
         ListDocs();
         void OpenDocuments() => ShowEditor("資料管理", documents);
+        async Task ClassifyDocuments(AssistDoc[] pending)
+        {
+            void Report(string message) => state.Text = docStatus.Text = message;
+            if (pending.Length == 0) { Report("未分類の資料はありません"); return; }
+            if (!File.Exists(LlmModelFile)) { Report("モデル選択でローカルLLMを準備し、一括分類を実行してください"); return; }
+            int revision = sessionRevision;
+            var next = lib.Docs.ToList();
+            int personal = 0, company = 0;
+            try
+            {
+                for (int i = 0; i < pending.Length; i++)
+                {
+                    var doc = pending[i];
+                    Report($"ローカルAIで分類中  {i + 1} / {pending.Length}  •  {doc.Name}");
+                    await assistLocal.WaitAsync();
+                    try
+                    {
+                        if (closing || revision != sessionRevision) break;
+                        var llm = await SummaryLlmAsync(CancellationToken.None);
+                        var result = await llm.AssistAsync(AssistDoc.ClassificationPrompt, doc.ClassificationInput(), 12);
+                        toolLlmUsed = Stopwatch.GetTimestamp();
+                        if (closing || revision != sessionRevision) break;
+                        int index = next.IndexOf(doc);
+                        if (result.Incomplete || index < 0 || doc.SourceType != AssistSource.Unclassified) continue;
+                        var type = AssistDoc.ParseClassification(result.Text);
+                        if (type == AssistSource.Personal) personal++;
+                        else if (type == AssistSource.Company) company++;
+                        else continue;
+                        next[index] = doc with { SourceType = type };
+                    }
+                    finally { assistLocal.Release(); }
+                }
+                if (closing) return;
+                if (revision != sessionRevision || DocumentEdited())
+                { Report("資料や編集中の内容が変わったため分類を反映しませんでした。保存後に一括分類してください"); return; }
+                if (personal + company > 0)
+                {
+                    UpdateLibrary(lib.ActiveSession, next, Selected()?.Name, refreshing: true);
+                    if (lib.Docs != next) return;
+                }
+                Report($"分類結果  •  自分 {personal} 件  •  企業 {company} 件  •  未分類 {pending.Length - personal - company} 件。資料の種類を確認してください。");
+            }
+            catch { Report("ローカルAIで分類できませんでした。モデルを確認し、一括分類を再実行してください"); }
+        }
+        Add(importRow, "未分類を一括分類（全セッション）", async () =>
+        {
+            if (importing) return;
+            if (DocumentEdited()) { docStatus.Text = "編集内容を保存してから分類してください"; return; }
+            importing = true;
+            try { await ClassifyDocuments(lib.Docs.Where(d => d.SourceType == AssistSource.Unclassified).ToArray()); }
+            finally { importing = false; }
+        });
         async Task ImportDocuments(bool folder, bool fromMain)
         {
             if (importing) return;
             importing = true;
-            var importSource = (AssistSource)importType.SelectedIndex;
+            bool auto = importType.SelectedIndex == automatic;
+            var importSource = auto ? AssistSource.Unclassified : (AssistSource)importType.SelectedIndex;
             var session = lib.ActiveSession;
             try
             {
@@ -1189,6 +1246,12 @@ public sealed partial class MainWindow
                     docStatus.Text = $"追加 {batch.Items.Count - updated} 件  •  更新 {updated} 件  •  一覧から本文を確認できます";
                 }
                 else docStatus.Text = "読み込める資料がありませんでした";
+                if (auto && batch.Items.Count > 0)
+                {
+                    var names = batch.Items.Select(d => d.Name).ToHashSet();
+                    var pending = next.Where(d => d.Profile == session && names.Contains(d.Name) && d.SourceType == AssistSource.Unclassified).ToArray();
+                    if (pending.Length > 0) await ClassifyDocuments(pending);
+                }
                 if (batch.Errors.Count > 0) docStatus.Text += $"  •  未読込 {batch.Errors.Count} 件（{string.Join("、", batch.Errors.Take(3))}）";
                 state.Text = docStatus.Text;
             }
@@ -2154,7 +2217,7 @@ public sealed partial class MainWindow
                 bool Aligned(bool main, bool popup) =>
                     floatingQuestion.TextAlignment == AlignmentFor(popup) && floatingAnswer.TextAlignment == AlignmentFor(popup) &&
                     cards[1].Children.OfType<TextBlock>().Select(t => t.TextAlignment)
-                        .Take(progressCount).SequenceEqual(new[] { TextAlignment.Center, AlignmentFor(main), AlignmentFor(main), TextAlignment.Center });
+                        .Take(progressCount).SequenceEqual(new[] { TextAlignment.Left, AlignmentFor(main), AlignmentFor(main), TextAlignment.Left });
                 bool alignmentOk = Aligned(false, false);
                 foreach (var (main, popup) in new[] { (false, true), (true, true), (true, false), (false, false) })
                 {
@@ -2507,6 +2570,19 @@ public sealed partial class MainWindow
                     {
                         Stop();
                         var backend = await SummaryLlmAsync(CancellationToken.None);
+                        var beforeClassification = lib.Docs;
+                        var samples = new List<AssistDoc> {
+                            new(lib.ActiveSession, "A", "自己PR。私は大学のロボコンで設計を担当し、部員と協力して全国大会に出場しました。", true),
+                            new("別セッション", "B", "募集要項。募集職種：技術職。応募資格：大学卒業見込みの方。勤務地：東京。初任給25万円。", true),
+                            new(lib.ActiveSession, "C", "自己PR", true, SourceType: AssistSource.Company)
+                        };
+                        UpdateLibrary(lib.ActiveSession, samples);
+                        await ClassifyDocuments(samples.Where(d => d.SourceType == AssistSource.Unclassified).ToArray());
+                        bool classified = lib.Docs.Select(d => d.SourceType).SequenceEqual(new[] { AssistSource.Personal, AssistSource.Company, AssistSource.Company })
+                            && AssistDoc.ParseClassification("PERSONAL COMPANY") == AssistSource.Unclassified;
+                        report += $"\nclassification={classified} {docStatus.Text}";
+                        pass &= classified;
+                        UpdateLibrary(lib.ActiveSession, beforeClassification);
                         var draft = await backend.AssistAsync(DraftPrompt, "研究ではベイズ最適化を採用し、試行回数を30%削減しました。", 900);
                         var parsed = AssistQuestions.Draft(draft.Text);
                         report += $"\ndraft={parsed.Length}";
