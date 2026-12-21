@@ -84,8 +84,8 @@ public sealed partial class MainWindow
             "キー" => "key",
             "セッションを作成" or "新規入力" or "資料を追加" or "＋ 追加" or "＋ 新規登録" or "追加・同名更新" => "add",
             "選択" or "適用" or "プロンプトを適用" or "ダウンロード済み" => "check",
-            "次の質問" or "次へ" => "next",
-            "前の質問" => "prev",
+            "自分へ" or "企業へ" or "未分類へ" or "次の質問" or "次へ" => "next",
+            "編集を取り消す" or "前の質問" => "prev",
             "一覧へ" or "モデル一覧" => "list",
             "入力・根拠" or "回答を確認" => "read",
             "セッション一覧" => "history",
@@ -990,9 +990,10 @@ public sealed partial class MainWindow
         documents.Children.Add(docStatus);
         var filter = new TextBox { PlaceholderText = "資料名・本文を検索" };
         documents.Children.Add(filter);
-        var docs = Choice(documents);
-        docs.HorizontalAlignment = HorizontalAlignment.Stretch;
-        docs.PlaceholderText = "資料を選択してプレビュー";
+        documents.Children.Add(Label("資料名を押すと下に本文を表示します。右のボタンで分類を変更すると自動保存されます。"));
+        var docRows = new StackPanel { Spacing = 4, Padding = new Thickness(0, 0, 12, 0) };
+        documents.Children.Add(new ScrollViewer { Content = docRows, MaxHeight = 320,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var docName = new TextBox { PlaceholderText = "資料名" };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(docName, "資料名");
         documents.Children.Add(docName);
@@ -1020,9 +1021,10 @@ public sealed partial class MainWindow
             destination.SelectedIndex = -1;
             moveRow.Visibility = lib.ReferenceSessions.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         }
-        AssistDoc[] visibleDocs = [];
+        bool importing = false;
+        AssistDoc? selectedDocument = null;
         bool syncing = false;
-        AssistDoc? Selected() => visibleDocs.ElementAtOrDefault(docs.SelectedIndex);
+        AssistDoc? Selected() => selectedDocument;
         void PreviewDocument()
         {
             var d = Selected();
@@ -1035,7 +1037,40 @@ public sealed partial class MainWindow
             followFile.IsChecked = d?.AutoUpdate == true;
             origin.Text = d?.Source == null ? "手動入力・旧資料は再取り込みで元ファイルと連携できます" : "元ファイル  " + d.Source;
         }
-        void ListDocs(string? focus = null)
+        bool CanLeavePreview()
+        {
+            if (!DocumentEdited()) return true;
+            docStatus.Text = "編集中です。「追加・同名更新」で保存するか「編集を取り消す」を押してください";
+            return false;
+        }
+        void ChooseDocument(AssistDoc? doc)
+        {
+            if (!CanLeavePreview()) return;
+            selectedDocument = doc;
+            PreviewDocument();
+            RenderDocuments();
+        }
+        void ChangeSource(AssistDoc doc, AssistSource target)
+        {
+            if (importing) { docStatus.Text = "取り込み・AI分類が終わってから変更してください"; return; }
+            if (!CanLeavePreview()) return;
+            var next = lib.Docs.ToList();
+            int index = next.IndexOf(doc);
+            if (index < 0 || doc.SourceType == target) return;
+            next[index] = doc with { SourceType = target };
+            UpdateLibrary(lib.ActiveSession, next, doc.Name, refreshing: true, focusProfile: doc.Profile);
+            if (lib.Docs == next)
+                docStatus.Text = $"「{doc.Name}」を「{AssistDoc.SourceLabel(target)}」に変更しました" +
+                    (doc.Shared ? "（共通資料のため全セッションに反映）" : "") +
+                    (provider.SelectedIndex >= 2 ? " • API送信許可を再確認してください" : "");
+        }
+        void RenderDocuments()
+        {
+            var matches = lib.Available().Where(d => d.Name.Contains(filter.Text, StringComparison.OrdinalIgnoreCase)
+                || d.Text.Contains(filter.Text, StringComparison.OrdinalIgnoreCase));
+            BuildDocumentRows(docRows, matches, selectedDocument, ChooseDocument, ChangeSource);
+        }
+        void ListDocs(string? focus = null, string? focusProfile = null)
         {
             syncing = true;
             try
@@ -1046,17 +1081,16 @@ public sealed partial class MainWindow
                 sessionChoice.ItemsSource = sessionsList;
                 sessionPicker.SelectedIndex = sessionChoice.SelectedIndex = lib.ReferenceSessions.IndexOf(lib.ActiveSession);
                 SetAssistContent(docMode, (grounded ? "✓ " : "") + $"資料回答 {lib.References().Count()}");
-                visibleDocs = lib.Available().OrderBy(d => d.Profile != lib.ActiveSession).Where(d =>
-                    (d.Name + " " + d.Text).Contains(filter.Text, StringComparison.OrdinalIgnoreCase)).ToArray();
-                docs.ItemsSource = visibleDocs.Select(d => $"{(d.Enabled ? "✓" : "–")} {(d.Shared ? "共通 / " + d.Profile + " / " : "")}{d.Name}  •  {AssistDoc.SourceLabel(d.SourceType)}  •  {d.Text.Length:N0}字").ToArray();
-                docs.SelectedIndex = visibleDocs.Length == 0 ? -1 : Math.Max(0, Array.FindIndex(visibleDocs, d => d.Name == focus));
+                var availableDocs = lib.Available().OrderBy(d => d.Profile != lib.ActiveSession).ToArray();
+                selectedDocument = availableDocs.FirstOrDefault(d => d.Name == focus && (focusProfile == null || d.Profile == focusProfile))
+                    ?? availableDocs.FirstOrDefault();
+                RenderDocuments();
                 PreviewDocument();
             }
             finally { syncing = false; }
         }
         var seenSessions = new HashSet<string> { lib.ActiveSession };
-        bool importing = false;
-        void UpdateLibrary(string session, List<AssistDoc> next, string? focus = null, bool refreshing = false)
+        void UpdateLibrary(string session, List<AssistDoc> next, string? focus = null, bool refreshing = false, string? focusProfile = null)
         {
             var previous = lib.ActiveSession;
             bool changed = previous != session;
@@ -1123,7 +1157,7 @@ public sealed partial class MainWindow
             }
             refreshInterview?.Invoke();
             if (!refreshing) filter.Text = "";
-            ListDocs(focus);
+            ListDocs(focus, focusProfile);
             docStatus.Text = $"{session}  •  参照中 {lib.References().Count()} 件";
             if (provider.SelectedIndex >= 2) docStatus.Text += "  •  API送信許可を再確認してください";
         }
@@ -1143,8 +1177,7 @@ public sealed partial class MainWindow
             UpdateLibrary(name, lib.Docs);
             if (lib.ActiveSession == name) newName.Text = "";
         });
-        docs.SelectionChanged += (_, _) => { if (!syncing) PreviewDocument(); };
-        filter.TextChanged += (_, _) => { if (!syncing) ListDocs(Selected()?.Name); };
+        filter.TextChanged += (_, _) => { if (!syncing) RenderDocuments(); };
         ListDocs();
         void OpenDocuments() => ShowEditor("資料管理", documents);
         async Task ClassifyDocuments(AssistDoc[] pending)
@@ -1184,7 +1217,7 @@ public sealed partial class MainWindow
                 { Report("資料や編集中の内容が変わったため分類を反映しませんでした。保存後に一括分類してください"); return; }
                 if (personal + company > 0)
                 {
-                    UpdateLibrary(lib.ActiveSession, next, Selected()?.Name, refreshing: true);
+                    UpdateLibrary(lib.ActiveSession, next, Selected()?.Name, refreshing: true, focusProfile: selectedDocument?.Profile);
                     if (lib.Docs != next) return;
                 }
                 Report($"分類結果  •  自分 {personal} 件  •  企業 {company} 件  •  未分類 {pending.Length - personal - company} 件。資料の種類を確認してください。");
@@ -1262,7 +1295,7 @@ public sealed partial class MainWindow
         Add(docTools, "資料を管理", OpenDocuments);
         Add(importRow, "資料を追加", async () => await ImportDocuments(false, false));
         Add(importRow, "フォルダを追加", async () => await ImportDocuments(true, false));
-        Add(importRow, "新規入力", () => { docs.SelectedIndex = -1; PreviewDocument(); docName.Focus(FocusState.Programmatic); });
+        Add(importRow, "新規入力", () => { ChooseDocument(null); docName.Focus(FocusState.Programmatic); });
         var docRow = Row(documents);
         Add(docRow, "追加・同名更新", () =>
         {
@@ -1277,9 +1310,10 @@ public sealed partial class MainWindow
             bool linked = prior?.Source != null && source == prior && followFile.IsChecked == true && !edited;
             next.Add(new(prior?.Profile ?? lib.ActiveSession, name, content.Text, enabled.IsChecked == true,
                 shared.IsChecked == true, prior?.Source, prior?.WriteTime ?? 0, linked, (AssistSource)sourceType.SelectedIndex));
-            UpdateLibrary(lib.ActiveSession, next, name);
+            UpdateLibrary(lib.ActiveSession, next, name, focusProfile: prior?.Profile ?? lib.ActiveSession);
             if (edited && prior?.AutoUpdate == true && lib.Docs == next) docStatus.Text = "編集内容を保護するため自動更新をオフにしました";
         });
+        Add(docRow, "編集を取り消す", PreviewDocument);
         Add(docRow, "選択を削除", () =>
         {
             if (Selected() is not { } d) return;
@@ -1329,7 +1363,7 @@ public sealed partial class MainWindow
                 if (closing || importing || revision != sessionRevision || Busy() || (!manualCheck && AssistPane.Visibility != Visibility.Visible)) return;
                 if (batch.Updated > 0)
                 {
-                    UpdateLibrary(session, batch.Docs, Selected()?.Name, refreshing: true);
+                    UpdateLibrary(session, batch.Docs, Selected()?.Name, refreshing: true, focusProfile: selectedDocument?.Profile);
                     if (lib.Docs != batch.Docs) return;
                 }
                 if (manualCheck || batch.Updated > 0 || batch.Failed.Count > 0)
@@ -2436,7 +2470,7 @@ public sealed partial class MainWindow
                     await CheckSourcesAsync(true);
                     linkedOk &= lib.References().Any(d => d.Text.StartsWith("更新したA社"));
                     var combined = lib.Docs.ToList();
-                    combined.Add(new("A社", "自己PR", "共通の実績", true, Shared: true));
+                    combined.Add(new("A社", "企業概要", "共通の実績", true, Shared: true, SourceType: AssistSource.Company));
                     combined.Add(new("B社", "概要.txt", "B社専用の資料", true));
                     combined.Add(new("B社", "除外", "無効な資料", false));
                     UpdateLibrary("B社", combined);
@@ -2448,7 +2482,20 @@ public sealed partial class MainWindow
                     isolatedOk &= notes.Text == "A社のメモ" && lib.Policy() == "具体的な数字を優先する" && CurrentHistory().Contains(localHistory);
                     pass &= linkedOk && isolatedOk;
                     report += $"\nfileUpdate={linkedOk} sharedAndIsolated={isolatedOk}";
-                    docs.SelectedIndex = Array.FindIndex(visibleDocs, d => d.Name == "概要.txt");
+                    var overviewDoc = lib.Available().Single(d => d.Name == "概要.txt");
+                    ChooseDocument(overviewDoc);
+                    content.Text = "未保存";
+                    ChangeSource(overviewDoc, AssistSource.Company);
+                    bool groupsOk = content.Text == "未保存" && lib.Docs.Contains(overviewDoc);
+                    PreviewDocument();
+                    ChangeSource(overviewDoc, AssistSource.Company);
+                    groupsOk &= JsonSerializer.Deserialize<AssistLibrary>(File.ReadAllText(file))!.Docs.Contains(overviewDoc with { SourceType = AssistSource.Company });
+                    ChangeSource(selectedDocument!, AssistSource.Unclassified);
+                    groupsOk &= selectedDocument?.SourceType == AssistSource.Unclassified;
+                    ChangeSource(selectedDocument!, AssistSource.Personal);
+                    groupsOk &= selectedDocument == overviewDoc && docRows.Children.OfType<TextBlock>().Count() == 3;
+                    report += $"\ndocumentGroups={groupsOk}";
+                    pass &= groupsOk;
                     var reloaded = JsonSerializer.Deserialize<AssistLibrary>(File.ReadAllText(file))!;
                     sessionsOk &= reloaded.ActiveSession == "A社" && content.Text == "更新したA社の志望動機です。";
                     openSets();
