@@ -911,9 +911,10 @@ public sealed partial class MainWindow : Window
     private async Task RecordAsync(string path, CancellationToken token)
     {
         var recorder = new AudioRecording(SelectedAudio()); recorder.Status += Status;
+        MarkRecordingInProgress(path);
         try { await Task.Run(() => recorder.RunAsync(path, token)); StatusText.Text = "録音を保存しました: " + path; }
         catch (Exception ex) { StatusText.Text = "録音に失敗しました: " + ex.Message; ShowStatusDetails(pin: true); }
-        finally { RecordToggle.IsEnabled = VideoToggle.IsEnabled = false; recordingStop?.Dispose(); recordingStop = null; SyncLiveSummaryPane(); await FinishRecordingIndexAsync(path); SetRecordingChecked(false); RecordToggleText.Text = "新規録音"; RecordToggle.IsEnabled = VideoToggle.IsEnabled = !closing; RecordingIndicator.Visibility = Visibility.Collapsed; StopButton.IsEnabled = captionStop is not null; StartButton.IsEnabled = !closing && captionStop is null; }
+        finally { RecordToggle.IsEnabled = VideoToggle.IsEnabled = false; recordingStop?.Dispose(); recordingStop = null; SyncLiveSummaryPane(); await FinishRecordingIndexAsync(path); ClearRecordingInProgress(); SetRecordingChecked(false); RecordToggleText.Text = "新規録音"; RecordToggle.IsEnabled = VideoToggle.IsEnabled = !closing; RecordingIndicator.Visibility = Visibility.Collapsed; StopButton.IsEnabled = captionStop is not null; StartButton.IsEnabled = !closing && captionStop is null; }
     }
     private async Task StopRecordingAsync()
     {
