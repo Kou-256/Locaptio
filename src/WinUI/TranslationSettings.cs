@@ -80,6 +80,7 @@ public sealed partial class MainWindow
                 {
                     await TranslationPacks.EnsureAsync(folder, pack.Key, p => DispatcherQueue.TryEnqueue(() => { progress.IsIndeterminate = p.Total <= 0; if (p.Total > 0) progress.Value = p.Completed * 100.0 / p.Total; state.Text = pack.Name + "：" + p.Stage; }), stop.Token);
                     Refresh(); Status($"翻訳モデル「{pack.Name}」の準備が完了しました。");
+                    CompletionToast($"翻訳モデル「{pack.Name}」の準備が完了しました", state);
                 }
                 catch (OperationCanceledException) { Refresh(); }
                 catch (Exception ex) { Refresh(); state.Text = "ダウンロードに失敗しました：" + ex.Message; }

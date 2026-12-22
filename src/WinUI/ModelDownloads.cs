@@ -41,6 +41,7 @@ public sealed partial class MainWindow
                 if (choice == 2) await LocalLlmPreparation.EnsureAsync(folder, LocalLlmModels.Resolve(folder, settings.LlmModel, settings.LlmModelPath), settings.CpuOnly || device == "cpu", Report, request.Token);
                 else await SpeechPreparation.EnsureAsync(folder, model, choice == 1, device, Report, request.Token);
                 result.Text = "モデルのダウンロード・準備が完了しました。";
+                CompletionToast(result.Text, content);
             }
             catch (OperationCanceledException) { result.Text = "準備を中止しました。ダウンロード済みのデータは残します。"; }
             catch (Exception ex) { result.Text = "モデルの準備に失敗しました：" + ex.Message; }

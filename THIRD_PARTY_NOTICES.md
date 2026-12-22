@@ -35,3 +35,8 @@ Locaptio's own code is MIT-licensed. The model weights and optional Python/CUDA/
 * Optimum / Optimum ONNX: https://github.com/huggingface/optimum-onnx — Apache-2.0.
 
 これは出典一覧。配布時には各依存物のLICENSE/NOTICEの全文も同梱する。
+
+## Live Assist
+
+- PdfPig 0.1.16, Apache License 2.0. See docs/Apache-2.0.txt and https://github.com/UglyToad/PdfPig.
+- The optional locaptio-assist executable includes the Go runtime and standard library. See docs/GO-LICENSE.txt.

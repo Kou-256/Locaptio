@@ -14,13 +14,17 @@ if (args.Contains("--verify-blocked-pipe")) { Thread.Sleep(Timeout.Infinite); re
 object outputLock = new();
 void Send(object data) { lock (outputLock) { Console.WriteLine(JsonSerializer.Serialize(data)); Console.Out.Flush(); } }
 AutomationElement? window = null, captionText = null;
-string last = ""; bool reported = false;
+string last = ""; bool reported = false, newBaseline = false;
 var connection = new CaptionConnectionMonitor();
 nint windowHandle = 0;
 string? requestedLanguage = args.SkipWhile(a => a != "--language").Skip(1).FirstOrDefault();
 bool languageHandled = requestedLanguage is null;
 string? microphoneArgument = args.SkipWhile(a => a != "--microphone").Skip(1).FirstOrDefault();
-bool? includeMicrophone = microphoneArgument is "on" ? true : microphoneArgument is "off" ? false : null;
+bool microphoneOnly = microphoneArgument == "only";
+bool? includeMicrophone = microphoneArgument is "on" or "only" ? true : microphoneArgument is "off" ? false : null;
+using var stop = new CancellationTokenSource();
+(bool Mic, bool System)? originalSources = null;
+nint sourceHandle = 0;
 nint microphoneAppliedWindow = 0;
 bool? appliedMicrophone = null;
 long pendingMicrophoneRequest = 0;
@@ -40,6 +44,7 @@ _ = Task.Run(async () =>
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { }
     }
+    if (microphoneOnly) stop.Cancel();
 });
 var languageRecovery = new CaptionLanguageRecoveryState(requestedLanguage ?? "");
 long lastLanguageObservation = 0;
@@ -59,7 +64,7 @@ void ObserveConnection(bool available)
 }
 try
 {
-    while (true)
+    while (!stop.IsCancellationRequested)
     {
         try
         {
@@ -90,7 +95,8 @@ try
                     {
                         captionText = window.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "CaptionsTextBlock"));
                         last = captionText?.Current.Name ?? "";
-                        Send(new { type = "baseline", text = last });
+                        // 接続前の文字列は先に保持し、音声設定が成功してから接続完了を通知する。
+                        newBaseline = true;
                         languageHandled = requestedLanguage is null;
                     }
                     if (!languageHandled)
@@ -121,19 +127,28 @@ try
                 if (microphoneAppliedWindow != windowHandle || appliedMicrophone != desired)
                 {
                     Send(new { type = "operation", active = true });
-                    var operation = Task.Run(() => CaptionMicrophonePolicy.Synchronize(new CaptionMicrophoneUi(windowHandle), desired));
+                    var operation = Task.Run(() => CaptionMicrophonePolicy.Synchronize(new CaptionMicrophoneUi(windowHandle), desired, microphoneOnly,
+                        (mic, system) => { originalSources ??= (mic, system); sourceHandle = windowHandle; }));
                     try
                     {
-                        if (!operation.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("マイク設定の変更がタイムアウトしました。");
+                        if (!operation.Wait(TimeSpan.FromSeconds(microphoneOnly ? 28 : 15))) throw new TimeoutException("マイク設定の変更がタイムアウトしました。");
                         operation.GetAwaiter().GetResult(); microphoneAppliedWindow = windowHandle; appliedMicrophone = desired;
                     }
                     catch (Exception ex)
                     {
                         Send(new { type = "microphone-error", request = pendingMicrophoneRequest, text = "Windows字幕のマイク設定を" + (desired ? "ON" : "OFF") + "にできませんでした。" + ex.GetBaseException().Message });
-                        Environment.Exit(1);
+                        Environment.ExitCode = 1;
+                        return;
                     }
                     Send(new { type = "operation", active = false });
                     captionText = null;
+                    // 切替前のPC音声や混合字幕を本人ログへ引き継がない。
+                    if (microphoneOnly)
+                    {
+                        captionText = window.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "CaptionsTextBlock"));
+                        last = captionText?.Current.Name ?? "";
+                        newBaseline = true;
+                    }
                 }
                 Send(new { type = "microphone-ready", request = pendingMicrophoneRequest, enabled = desired });
                 pendingMicrophoneRequest = 0;
@@ -144,6 +159,7 @@ try
                 if (!reported) Send(new { type = "status", text = "Windowsのライブキャプションを起動し、言語の準備を完了してください。接続を待っています。" });
                 reported = true; Thread.Sleep(300); continue;
             }
+            if (newBaseline) { Send(new { type = "baseline", text = last }); newBaseline = false; }
             captionText ??= window.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "CaptionsTextBlock"));
             ObserveManualLanguage();
             if (captionText is null)
@@ -174,6 +190,20 @@ try
     }
 }
 catch (Exception ex) { Send(new { type = "error", text = ex.Message }); Environment.ExitCode = 1; }
+
+finally
+{
+    if (originalSources is { System: true } prior && NativeWindow.IsWindow(sourceHandle))
+    {
+        try
+        {
+            using var process = Process.GetProcessById(AutomationElement.FromHandle(sourceHandle).Current.ProcessId);
+            if (process.ProcessName == "LiveCaptions")
+                CaptionMicrophonePolicy.Synchronize(new CaptionMicrophoneUi(sourceHandle), prior.Mic);
+        }
+        catch { Environment.ExitCode = 1; }
+    }
+}
 
 internal static class NativeWindow
 {

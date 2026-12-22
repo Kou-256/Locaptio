@@ -8,6 +8,9 @@ export const updates = {
     latest: '最新',
     all: 'すべての変更履歴を見る（GitHub）',
     items: [
+      ['1.0.66', 'Live Assist（試験版）が復活', [
+        '字幕から質問を見つけて回答案を表示する試験機能 **Live Assist** を配布版に含めました。1.0.65 に更新すると使えなくなっていた問題を解消します。',
+        '録画は別のプロセスで行い、アプリが落ちても録画ファイルを最後まで書き終えます。']],
       ['1.0.65', '録画直後に落ちても映像を復元', [
         '録画を始めて数秒でLocaptioが強制終了しても、次の起動時に**そこまでの映像を復元**し、「開く」で再生できます。文字起こしがない録画も対象です。',
         '字幕付き動画の書き出しや録画のつなぎ合わせで、**最後の約1秒が欠けていた問題**を直しました。']],
@@ -86,6 +89,9 @@ export const updates = {
     latest: 'Latest',
     all: 'See the full changelog (GitHub)',
     items: [
+      ['1.0.66', 'Live Assist (experimental) is back', [
+        'The experimental **Live Assist**, which finds questions in captions and shows draft answers, now ships in the release build; updating to 1.0.65 had removed it.',
+        'Screen recording runs in its own process, which finishes the file even if the app closes unexpectedly.']],
       ['1.0.65', 'Recover a video after an early crash', [
         'If Locaptio is closed a few seconds into a recording, the next start **recovers the video up to that point** and opens it with one click, even without a transcript.',
         'Subtitled exports and joined recordings **no longer lose their last second** or so.']],

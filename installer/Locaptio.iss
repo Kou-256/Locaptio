@@ -2,7 +2,7 @@
   #error AppSource must name the prepared distribution folder
 #endif
 #ifndef AppVersion
-  #define AppVersion "1.0.65"
+  #define AppVersion "1.0.66"
 #endif
 [Setup]
 #ifdef SetupUiTest

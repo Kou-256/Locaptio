@@ -17,6 +17,11 @@ public sealed partial class MainWindow
         try
         {
             timer.Stop();
+            if (Environment.GetCommandLineArgs().Contains("--with-assist"))
+            {
+                AssistClick(this, new Microsoft.UI.Xaml.RoutedEventArgs());
+                Check(assistWorker != null, "Live Assist is running");
+            }
             settings.SpeechEngine = "windows-live"; settings.AudioInputKind = "system"; settings.AudioDeviceId = "";
             captionStop = new();
             OutputLevel speakers = new("spk", "スピーカー (サンプル)", 0, true), headphones = new("hp", "ヘッドホン (Bluetoothのサンプル)", .3f, false);

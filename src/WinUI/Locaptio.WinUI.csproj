@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
- <PropertyGroup><Product>Locaptio</Product><Title>Locaptio</Title><Version>1.0.65</Version></PropertyGroup>
+ <PropertyGroup><Product>Locaptio</Product><Title>Locaptio</Title><Version>1.0.66</Version></PropertyGroup>
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows10.0.26100.0</TargetFramework>
@@ -95,5 +95,15 @@
   <Target Name="PublishLocaptioBridge" AfterTargets="Publish">
     <ItemGroup><BridgePublished Include="$(OutDir)bridge/**/*" /></ItemGroup>
     <Copy SourceFiles="@(BridgePublished)" DestinationFiles="@(BridgePublished->'$(PublishDir)bridge/%(RecursiveDir)%(Filename)%(Extension)')" />
+  </Target>
+  <ItemGroup>
+    <PackageReference Include="PdfPig" Version="0.1.16" />
+  </ItemGroup>
+  <Target Name="BuildLiveAssist" AfterTargets="Build" Condition="'$(LiveAssist)' == 'true'">
+    <PropertyGroup><AssistPath>$([System.IO.Path]::GetFullPath('$(OutDir)locaptio-assist.exe'))</AssistPath></PropertyGroup>
+    <Exec WorkingDirectory="../../live-assist" Command="go build -trimpath -ldflags=&quot;-s -w&quot; -o &quot;$(AssistPath)&quot; ." />
+  </Target>
+  <Target Name="PublishLiveAssist" AfterTargets="Publish" Condition="'$(LiveAssist)' == 'true'">
+    <Copy SourceFiles="$(OutDir)locaptio-assist.exe" DestinationFolder="$(PublishDir)" />
   </Target>
 </Project>

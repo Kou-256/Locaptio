@@ -143,7 +143,7 @@ public sealed partial class MainWindow
         string original = settings.RecordingSaveDirectory; double background = settings.BackgroundOpacity;
         try
         {
-            Title = "Locaptio — 録音一覧の表示確認"; AppWindow.Show(); Activate();
+            Title = "Locaptio — 録音・録画一覧の表示確認"; AppWindow.Show(); Activate();
             settings.BackgroundOpacity = 1; ApplySettings();
             settings.RecordingSaveDirectory = Path.Combine(root, "artifacts", "library-view-1.0.42");
             foreach (string name in new[] { "打ち合わせ", "講義メモ" })

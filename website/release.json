@@ -1,7 +1,7 @@
 {
-  "version": "1.0.65",
+  "version": "1.0.66",
   "repository": "https://github.com/Kou-256/Locaptio",
-  "download": "https://github.com/Kou-256/Locaptio/releases/download/v1.0.65/Locaptio-Setup-1.0.65-x64.exe",
-  "release": "https://github.com/Kou-256/Locaptio/releases/tag/v1.0.65",
-  "sha256": "0802b31e39e4dae7fc7a4807676c78181e6de718e7108d612ad1bc1926d551ea"
+  "download": "https://github.com/Kou-256/Locaptio/releases/download/v1.0.66/Locaptio-Setup-1.0.66-x64.exe",
+  "release": "https://github.com/Kou-256/Locaptio/releases/tag/v1.0.66",
+  "sha256": "793b5e0faed0f72d93ca0f6c0c847a32e47d5ce0494ef0fb09cfad3cf2fe9cbe"
 }

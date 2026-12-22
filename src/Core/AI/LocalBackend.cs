@@ -5,7 +5,10 @@ using System.Text.Json;
 namespace Locaptio.Core.AI;
 
 public sealed record SpeechWord(string Text, double Start, double End);
-public sealed record InferenceResult(string Text, double Milliseconds, SpeechWord[]? Words = null);
+public sealed record InferenceResult(string Text, double Milliseconds, SpeechWord[]? Words = null)
+{
+    public bool Incomplete { get; init; }
+}
 public interface ITimedSpeechRecognitionBackend : ISpeechRecognitionBackend { Task<InferenceResult> RecognizeTimedAsync(float[] samples, CancellationToken token); }
 public interface ISpeechRecognitionBackend { Task<InferenceResult> RecognizeAsync(float[] samples, CancellationToken token, bool final = true); }
 public interface ITranslationBackend { Task<InferenceResult> TranslateAsync(string text, CancellationToken token, bool final = true); }

@@ -4,7 +4,7 @@ namespace Locaptio.Bridge;
 
 internal sealed class CaptionMicrophoneUi(nint handle) : ICaptionMicrophoneUi
 {
-    private AutomationElement? microphone, preferences;
+    private AutomationElement? microphone, submenu;
     private readonly nint previousForeground = NativeWindow.GetForegroundWindow();
     private AutomationElement[] Roots()
     {
@@ -19,53 +19,75 @@ internal sealed class CaptionMicrophoneUi(nint handle) : ICaptionMicrophoneUi
         new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem), new PropertyCondition(AutomationElement.IsOffscreenProperty, false))).Cast<AutomationElement>())
         .FirstOrDefault(item => names.Any(name => Normalize(name) == Normalize(item.Current.Name)));
     private AutomationElement? FindMicrophone() => FindId("MicrophoneMenuFlyoutItem") ?? FindMenu("マイク オーディオを含める", "マイク音声を含める", "Include microphone audio");
+    private AutomationElement? FindAudioSources() => FindId("AudioSourceMenuFlyoutSubItem")
+        ?? FindMenu("オーディオ ソース", "音声ソース", "Audio source", "Audio sources");
+    private AutomationElement? FindSubmenu() => FindAudioSources() ?? FindId("PreferencesButton")
+        ?? FindMenu("設定", "基本設定", "Preferences", "Settings");
+    private AutomationElement? FindSystemAudio() => FindId("SystemAudioMenuFlyoutItem") ?? FindMenu("システム オーディオを含める", "システム音声を含める", "Include system audio");
     private static void Invoke(AutomationElement item)
     {
         if (item.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expand)) { ((ExpandCollapsePattern)expand).Expand(); return; }
         if (item.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke)) { ((InvokePattern)invoke).Invoke(); return; }
         throw new InvalidOperationException("Windows側のメニューを操作できませんでした。");
     }
-    private static AutomationElement Wait(Func<AutomationElement?> find)
+    private static AutomationElement Wait(Func<AutomationElement?> find, bool requireEnabled = true)
     {
         long until = Environment.TickCount64 + 3000;
-        do { if (find() is { } item && item.Current.IsEnabled) return item; Thread.Sleep(100); } while (Environment.TickCount64 < until);
-        throw new InvalidOperationException("Windows側の「設定 → マイクオーディオを含める」が見つかりませんでした。");
+        do { if (find() is { } item && (!requireEnabled || item.Current.IsEnabled)) return item; Thread.Sleep(100); } while (Environment.TickCount64 < until);
+        throw new InvalidOperationException("Windows字幕の「オーディオ ソース → マイク オーディオを含める」が見つかりません。歯車メニューを閉じてから再度開始してください。");
     }
     public void Open()
     {
-        if ((microphone = FindMicrophone()) is not null) return;
-        if ((preferences = FindId("PreferencesButton") ?? FindMenu("設定", "基本設定", "Preferences", "Settings")) is null)
+        try { OpenMenu(); }
+        catch (Exception ex) when (ex is InvalidOperationException or ElementNotAvailableException)
         {
-            var settings = AutomationElement.FromHandle(handle).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "SettingsButton"))
-                ?? throw new InvalidOperationException("Windows字幕の設定ボタンが見つかりませんでした。");
-            Invoke(settings);
-            preferences = Wait(() => FindId("PreferencesButton") ?? FindMenu("設定", "基本設定", "Preferences", "Settings"));
+            // 起動直後や項目の切替直後はフライアウトが作り直される。読み取りだけを再試行。
+            Close();
+            Thread.Sleep(250);
+            OpenMenu();
         }
-        Invoke(preferences);
-        microphone = Wait(FindMicrophone);
     }
-    public bool? Enabled
+    private void OpenMenu()
     {
-        get
+        if ((microphone = FindMicrophone()) is not null) return;
+        // 新版にも「設定」は残るため、音声専用のサブメニューを先に探す。
+        submenu = FindSubmenu();
+        if (submenu is null)
         {
-            microphone = FindMicrophone();
-            if (microphone?.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle) == true)
-                return ((TogglePattern)toggle).Current.ToggleState switch { ToggleState.On => true, ToggleState.Off => false, _ => null };
-            return null;
+            var settings = Wait(() => FindId("SettingsButton"));
+            Invoke(settings);
+            submenu = Wait(FindSubmenu);
         }
+        Invoke(submenu);
+        Wait(FindMicrophone, requireEnabled: false);
+    }
+    private static bool? Read(AutomationElement? item) =>
+        item?.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle) == true
+            ? ((TogglePattern)toggle).Current.ToggleState switch { ToggleState.On => true, ToggleState.Off => false, _ => null }
+            : null;
+    public bool? Enabled => Read(microphone = FindMicrophone());
+    public bool? SystemAudioEnabled => Read(FindSystemAudio());
+    public void SetSystemAudio(bool enabled)
+    {
+        var item = FindSystemAudio();
+        if (Read(item) == enabled) return;
+        if (item is null || Read(item) is null) throw new InvalidOperationException("システム オーディオの状態を確認できません。");
+        ((TogglePattern)item.GetCurrentPattern(TogglePattern.Pattern)).Toggle();
+        Thread.Sleep(180);
+        Open();
+        if (SystemAudioEnabled != enabled) throw new InvalidOperationException("システム オーディオを切り替えられませんでした。");
     }
     public void Toggle()
     {
         if (microphone is null) throw new InvalidOperationException("Windowsのマイク設定がありません。");
-        if (microphone.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle)) ((TogglePattern)toggle).Toggle();
-        else Invoke(microphone);
+        ((TogglePattern)microphone.GetCurrentPattern(TogglePattern.Pattern)).Toggle();
     }
     public void Close()
     {
         try
         {
-            if (preferences?.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expand) == true) ((ExpandCollapsePattern)expand).Collapse();
-            if (FindMenu("言語を変更", "Change language", "設定", "Preferences", "Settings") is not null)
+            if (submenu?.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out var expand) == true) ((ExpandCollapsePattern)expand).Collapse();
+            if (FindSubmenu() is not null)
             {
                 var settings = AutomationElement.FromHandle(handle).FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "SettingsButton"));
                 // Invoke shows the flyout again; it is not a close operation.

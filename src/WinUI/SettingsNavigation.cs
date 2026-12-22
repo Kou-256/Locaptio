@@ -32,7 +32,7 @@ internal sealed class SettingsNavigation
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Menu, "設定カテゴリ");
         // Matched by title so a page can be inserted without shifting every later icon.
         var icons = new Dictionary<string, string> { ["本体の表示"] = "display", ["字幕の見た目"] = "captions", ["音声認識・Windows連携"] = "speech", ["AI文字補正"] = "correction", ["用語辞書"] = "dictionary",
-            ["話者識別・色分け"] = "speakers", ["翻訳・ローカルLLM"] = "translation", ["保存先・録音"] = "save", ["アプリの更新"] = "update", ["診断"] = "diagnostics" };
+            ["話者識別・色分け"] = "speakers", ["翻訳・ローカルLLM"] = "translation", ["保存先・録音"] = "save", ["アプリの更新"] = "update", ["Live Assist"] = "correction", ["診断"] = "diagnostics" };
         for (int i = 0; i < pages.Length; i++)
         {
             var row = new Grid { ColumnSpacing = 10 };
