@@ -589,13 +589,13 @@ public sealed partial class MainWindow
         if (!sessionDirty || closing || !autosaveWrite.IsCompleted) return;
         sessionDirty = false;
         // A reviewed recording is already on disk; only a live or restored session needs a snapshot.
-        if (!settings.AutosaveSession || reviewingRecording || history.Count == 0) return;
+        if (!settings.AutosaveSession || reviewingRecording || (history.Count == 0 && !VideoRecording)) return;
         var rows = history.Select(row => new AutosaveRow(row.Id, RowSeconds(row.Caption), row.English, row.Japanese, row.Caption.SourceLanguage, row.Caption.SpeakerId,
             edits.Original(row.Id) is { } original && original != row.English ? original : null, edits.IsEdited(row.Id), row.Caption.AiCorrected, row.Caption.SourceCorrected, row.Caption.TranslationRefined)).ToArray();
         var snapshot = new AutosaveSnapshot(1, DateTimeOffset.Now, settings.CaptionMode, recordingStop is not null ? recordingPath : null, rows, bookmarks.Count == 0 ? null : bookmarks.ToArray(), SummarySnapshot());
         string path = autosavePath;
         // Up to 1,000 rows every 5 s; a multi-hour session (20,000 rows, a few MB) every 30 s at most.
-        autosaveTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(5 + rows.Length / 800.0, 5, 30));
+        autosaveTimer.Interval = TimeSpan.FromSeconds(VideoRecording && rows.Length < 100 ? 1 : Math.Clamp(5 + rows.Length / 800.0, 5, 30));
         autosaveWrite = Task.Run(async () =>
         {
             try { await SessionAutosave.SaveAsync(path, snapshot); autosaveFailed = false; }
@@ -627,7 +627,9 @@ public sealed partial class MainWindow
             if (orphans.Length > 0 && SessionAutosave.TryLoad(orphans[0]) is not null) { File.Copy(orphans[0], pendingRecoveryPath, true); }
             foreach (string orphan in orphans) SessionAutosave.Discard(orphan);
             if (SessionAutosave.TryLoad(pendingRecoveryPath) is not { } snapshot) { SessionAutosave.Discard(pendingRecoveryPath); return; }
-            RecoveryNotice.Message = $"{snapshot.SavedAt:M月d日 H:mm} まで自動保存した {snapshot.Rows.Length} 件の発話があります" + (snapshot.RecordingPath is null ? "。" : "（録音・録画中でした）。") + "アプリが正常に終了しなかったため残っています。";
+            RecoveryNotice.Message = snapshot.Rows.Length == 0
+                ? $"前回の録画が中断されました。録画を復元できます（{snapshot.SavedAt:M月d日 H:mm}）。"
+                : $"{snapshot.SavedAt:M月d日 H:mm} まで自動保存した {snapshot.Rows.Length} 件の発話があります" + (snapshot.RecordingPath is null ? "。" : "（録音・録画中でした）。") + "アプリが正常に終了しなかったため残っています。";
             RecoveryNotice.IsOpen = true; RecoverMenuItem.IsEnabled = true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Status("自動保存データを確認できません: " + ex.Message); }
@@ -643,7 +645,7 @@ public sealed partial class MainWindow
         {
             var content = new StackPanel { Spacing = 10 };
             content.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Text = $"自動保存: {snapshot.SavedAt:yyyy/MM/dd HH:mm:ss}\n発話: {snapshot.Rows.Length} 件" + (snapshot.Bookmarks is { Length: > 0 } marks ? $"／ブックマーク: {marks.Length} 件" : "")
-                + (snapshot.RecordingPath is null ? "\n録音: なし（文章のみ）" : "\n録音: " + snapshot.RecordingPath) });
+                + (snapshot.RecordingPath is null ? "\n録音: なし（文章のみ）" : "\n録音・録画: " + snapshot.RecordingPath) });
             var preview = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, IsTextSelectionEnabled = true,
                 Text = string.Join("\n", (snapshot.Rows.Length <= 8 ? snapshot.Rows : snapshot.Rows.Take(4).Append(new AutosaveRow(0, 0, "…", null, "")).Concat(snapshot.Rows.TakeLast(3))).Select(r => r.Id == 0 ? r.Text : $"[{FormatMediaTime(r.Seconds)}] {r.Text}")) };
             content.Children.Add(new ScrollViewer { Content = preview, MaxHeight = 220, Padding = new Thickness(0, 0, 14, 0) });
@@ -695,6 +697,7 @@ public sealed partial class MainWindow
     {
         ClosePlayback();
         string? audio = await Task.Run(() => SessionAutosave.RecoverRecording(snapshot.RecordingPath));
+        if (audio is null && snapshot.Rows.Length == 0) throw new InvalidDataException("復元可能な映像が見つかりません。");
         if (audio is not null && File.Exists(RecordingTranscript.Sidecar(audio)))
         {
             // The recording's own search data carries the media times; open it like any saved recording.
@@ -721,7 +724,7 @@ public sealed partial class MainWindow
             }
             RenderCaptions();
             restoredInterruptedPath = audio;
-            Status("中断された録音と文字起こしを復元しました: " + audio + "（「新規録音」「新規録画」で、この続きを同じファイルに録れます）"); return;
+            Status("中断された録音・録画を復元しました: " + audio + "（「新規録音」「新規録画」で、この続きを同じファイルに録れます）"); return;
         }
         ClearCaptions(); reviewingRecording = false; playbackDocument = null; playbackPath = "";
         PlaybackPanel.Visibility = RecordingSearchPanel.Visibility = Visibility.Collapsed;
@@ -731,7 +734,7 @@ public sealed partial class MainWindow
             modeChanging = true; settings.CaptionMode = snapshot.Mode; ModeSelector.SelectedIndex = ModeIndex(snapshot.Mode); modeChanging = false; ApplySettings();
         }
         // Place the rows in the past on the session clock, so new speech continues after them in order.
-        long now = Stopwatch.GetTimestamp(); double last = snapshot.Rows.Max(r => r.Seconds) + 1;
+        long now = Stopwatch.GetTimestamp(); double last = snapshot.Rows.Select(r => r.Seconds).DefaultIfEmpty().Max() + 1;
         var ids = new Dictionary<long, long>();
         foreach (var row in snapshot.Rows)
         {

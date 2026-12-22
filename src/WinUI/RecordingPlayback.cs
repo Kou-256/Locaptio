@@ -64,7 +64,9 @@ public sealed partial class MainWindow
         ClosePlayback(); PlaybackPanel.Visibility = Visibility.Collapsed;
         reviewingRecording = false; RecordingSearchPanel.Visibility = Visibility.Collapsed;
         recordingTranscript = new(path, recordingStarted, UseWindowsCaptionEngine);
-        playbackDocument = null; playbackPath = path; indexDirty = true; recordingIndexTimer.Start();
+        playbackDocument = null; playbackPath = path; indexDirty = true;
+        recordingIndexTimer.Interval = TimeSpan.FromSeconds(VideoRecording ? 1 : 5);
+        recordingIndexTimer.Start();
         RefreshRecordingSearch();
     }
     private async Task SaveRecordingIndexAsync()

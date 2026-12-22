@@ -49,6 +49,7 @@ public sealed partial class MainWindow
             bool text = history.Any(row => row.English.Contains("研究内容"));
             bool media = restoredInterruptedPath.Length > 0 && File.Exists(restoredInterruptedPath);
             bool journal = QuestionSaved(id);
+            string detail = "";
             if (media)
             {
                 var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(restoredInterruptedPath);
@@ -56,9 +57,18 @@ public sealed partial class MainWindow
                     ? (await file.Properties.GetVideoPropertiesAsync()).Duration
                     : (await file.Properties.GetMusicPropertiesAsync()).Duration;
                 media = duration.TotalSeconds > 0;
+                detail = $"bytes={new FileInfo(restoredInterruptedPath).Length} duration={duration.TotalSeconds:F3}s";
+                if (media && PlaybackClock.IsVideo(restoredInterruptedPath))
+                {
+                    // MediaComposition trims fragmented MP4s to its editing range.
+                    // Check the actual file with a full frame decode in the external probe.
+                    var properties = await file.Properties.GetVideoPropertiesAsync();
+                    media = properties.Width > 0 && properties.Height > 0;
+                    detail += $" size={properties.Width}x{properties.Height}";
+                }
             }
-            message = $"notice={RecoveryNotice.IsOpen} text={text} media={media} question={journal} format={Path.GetExtension(snapshot.RecordingPath)}";
-            if (RecoveryNotice.IsOpen && text && media && journal) code = 0;
+            message = $"{detail} notice={RecoveryNotice.IsOpen} text={text} media={media} question={journal} format={Path.GetExtension(snapshot.RecordingPath)}";
+            if (RecoveryNotice.IsOpen && media && (Environment.GetCommandLineArgs().Contains("--silent-probe") ? snapshot.Rows.Length == 0 : text && journal)) code = 0;
         }
         catch (Exception ex) { message = ex.ToString(); }
         File.WriteAllText(Path.Combine(root, "artifacts", "capture-restart.txt"), message);
