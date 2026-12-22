@@ -52,15 +52,60 @@ public static class Mp4Repair
         if (duration == 0) return false;
         if (version == 1) BinaryPrimitives.WriteUInt64BigEndian(data.AsSpan((int)header.Body + 24), duration);
         else BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan((int)header.Body + 16), (uint)Math.Min(uint.MaxValue, duration));
-        // An empty random-access index: its last box (mfro) gives the size of the whole mfra box.
-        var index = new byte[24];
-        BinaryPrimitives.WriteUInt32BigEndian(index, 24); "mfra"u8.CopyTo(index.AsSpan(4));
-        BinaryPrimitives.WriteUInt32BigEndian(index.AsSpan(8), 16); "mfro"u8.CopyTo(index.AsSpan(12));
-        BinaryPrimitives.WriteUInt32BigEndian(index.AsSpan(20), 24);
+        var index = EmptyIndex();
         string temporary = path + ".repair";
         using (var output = File.Create(temporary)) { output.Write(data, 0, (int)end); output.Write(index); }
         File.Move(temporary, path, true);
         return true;
+    }
+
+    /// <summary>
+    /// True when the file ends with a random-access index (mfra) that lists entries. The recorder lists only the
+    /// keyframes (about one a second), and Windows' editing components take the last one as the end of the video: a
+    /// 3-second recording is 2 seconds long to them, so subtitled exports and joined recordings lose their end. The
+    /// movie header already holds the right length, which they use when the index is empty.
+    /// </summary>
+    public static bool HasSeekIndex(string path)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        return SeekIndexSize(file) > 0;
+    }
+
+    /// <summary>Replaces a listed random-access index (<see cref="HasSeekIndex"/>) with an empty one, in place. True when it changed the file.</summary>
+    public static bool DropSeekIndex(string path)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+        long size = SeekIndexSize(file);
+        if (size == 0) return false;
+        file.SetLength(file.Length - size);
+        file.Seek(0, SeekOrigin.End);
+        file.Write(EmptyIndex());
+        return true;
+    }
+
+    /// <summary>Size of the mfra box at the end of the file when it lists entries; 0 otherwise (none, or already empty).</summary>
+    private static long SeekIndexSize(FileStream file)
+    {
+        if (file.Length < 40) return 0;
+        Span<byte> head = stackalloc byte[8], tail = stackalloc byte[16];
+        file.Seek(0, SeekOrigin.Begin); file.ReadExactly(head);
+        if (!head[4..].SequenceEqual("ftyp"u8)) return 0;
+        file.Seek(-16, SeekOrigin.End); file.ReadExactly(tail);
+        if (BinaryPrimitives.ReadUInt32BigEndian(tail) != 16 || !tail[4..8].SequenceEqual("mfro"u8)) return 0;
+        long size = BinaryPrimitives.ReadUInt32BigEndian(tail[12..]);
+        if (size <= 24 || size > file.Length - 8) return 0;
+        file.Seek(-size, SeekOrigin.End); file.ReadExactly(head);
+        return BinaryPrimitives.ReadUInt32BigEndian(head) == size && head[4..].SequenceEqual("mfra"u8) ? size : 0;
+    }
+
+    /// <summary>An empty random-access index: its last box (mfro) gives the size of the whole mfra box.</summary>
+    private static byte[] EmptyIndex()
+    {
+        var index = new byte[24];
+        BinaryPrimitives.WriteUInt32BigEndian(index, 24); "mfra"u8.CopyTo(index.AsSpan(4));
+        BinaryPrimitives.WriteUInt32BigEndian(index.AsSpan(8), 16); "mfro"u8.CopyTo(index.AsSpan(12));
+        BinaryPrimitives.WriteUInt32BigEndian(index.AsSpan(20), 24);
+        return index;
     }
 
     private static ulong Duration(byte[] data, Box moov)
