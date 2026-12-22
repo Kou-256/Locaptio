@@ -53,12 +53,20 @@ func similarity(a, b string) float64 {
 	return score
 }
 func (set *QuestionSet) rank(text string) []candidate {
+	hits, handled := set.intentRank(text)
+	if handled && (len(hits) > 0 || !set.Fallback) {
+		return hits
+	}
+	// No direct match for this detail. Fallback may still use related context.
 	a := topic(text)
 	ranked := make([]candidate, 0, len(set.Items))
 	for _, item := range set.Items {
 		score := similarity(a, topic(item.Question))
 		if norm(text) == norm(item.Question) {
 			score = 1
+		}
+		if handled {
+			score = min(score, .53)
 		}
 		if score > 0 {
 			ranked = append(ranked, candidate{item, score})
@@ -75,12 +83,15 @@ func (set *QuestionSet) resolve(e Event) ([]Pair, []Doc, bool) {
 	generate := false
 	seen := map[string]bool{}
 	for _, part := range split.FindAllString(e.English, -1) {
+		if !e.Manual && announcement.MatchString(compactJapanese.Replace(part)) {
+			continue
+		}
 		ranked := set.rank(part)
 		match := len(ranked) > 0 && ranked[0].score >= .54
 		if match && len(ranked) > 1 && ranked[0].score < 1 && ranked[0].score-ranked[1].score < .07 {
 			match = false
 		}
-		asked := e.Manual || isQuestion(part) || match && ranked[0].score == 1
+		asked := e.Manual || isQuestion(part) || match && (ranked[0].score == 1 || qaRequest.MatchString(norm(part)))
 		if !asked {
 			continue
 		}

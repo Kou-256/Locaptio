@@ -66,6 +66,7 @@ public sealed partial class MainWindow
         }
         else if (update.Final) lastPlayback = update.English;
         if (!update.Final || (assistInput != AssistInput.Mixed && mine != assistPractice) || assistTesting || assistWorker == null) return;
+        if (spokenSet != null) SpokenLog("caption", update.Id + " " + update.English);
         assistWorker.Post(new(update.Id, update.Revision, update.English, true, update.SpeakerId, update.SpeakerConfidence,
             update.SourceLanguage, update.AiCorrected, update.SourceCorrected, time, false, false));
     }

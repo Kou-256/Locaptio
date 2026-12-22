@@ -96,6 +96,7 @@ public sealed partial class MainWindow : Window
             if (AssistPane.Visibility == Visibility.Visible && followLatest && history.Count > 0)
             { followPasses = 3; followTimer.Start(); }
         };
+        if (SpokenVerification) Root.Loaded += async (_, _) => await VerifySpokenAsync();
         if (Environment.GetCommandLineArgs().Contains("--verify-live-assist"))
             Root.Loaded += (_, e) => AssistClick(this, e);
         CaptionList.ItemsSource = history; InitializeTranscriptSelection(); InitializeInlineEditing(); InitializeLiveSummary(); InitializeRecordingPlayback(); InitializeStatusDetails(); InitializeTranscriptTools(); InitializeCommandStates(); followTimer.Tick += FollowHistory; hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);

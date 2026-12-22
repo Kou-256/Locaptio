@@ -565,6 +565,8 @@ public sealed partial class MainWindow
         var regionX = Number("X（左から）"); var regionY = Number("Y（上から）"); var regionWidth = Number("幅"); var regionHeight = Number("高さ");
         var areaHint = new TextBlock { FontSize = 12, Opacity = .75, TextWrapping = TextWrapping.Wrap, Width = PreviewWidth, HorizontalAlignment = HorizontalAlignment.Left };
         var areaChoice = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16 }; areaChoice.Children.Add(wholeArea); areaChoice.Children.Add(partArea);
+        var onScreen = new Button { Content = "画面上で選択…" };
+        areaChoice.Children.Add(onScreen);
         var numbers = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         foreach (var box in new FrameworkElement[] { regionX, regionY, regionWidth, regionHeight }) numbers.Children.Add(box);
         var area = new StackPanel { Spacing = 4 }; area.Children.Add(areaChoice); area.Children.Add(numbers); area.Children.Add(areaHint);
@@ -627,13 +629,14 @@ public sealed partial class MainWindow
         void ShowRegion()
         {
             bool display = selected?.IsDisplay == true;
+            onScreen.IsEnabled = display;
             partArea.IsEnabled = display; if (!display) wholeArea.IsChecked = true;
             bool part = partArea.IsChecked == true;
             numbers.Visibility = part ? Visibility.Visible : Visibility.Collapsed;
             var fitted = Current();
             areaHint.Text = !display ? "範囲の指定は「画面全体」を選んだときに使えます。"
-                : !part ? "プレビューをドラッグすると、その範囲だけを録画できます。"
-                : fitted is { } f ? $"プレビューをドラッグするか数値で指定します（画面のピクセル単位、画面は {selected!.Size}）。動画は {f.Width}×{f.Height} になります。"
+                : !part ? "「画面上で選択」またはプレビューのドラッグで録画範囲を指定できます。"
+                : fitted is { } f ? $"画面上・プレビュー・数値で調整できます（画面 {selected!.Size}）。録画サイズは {f.Width}×{f.Height} です。"
                 : "範囲が画面全体と同じため、全体を録画します。";
             if (fitted is { } shown && Fit() is { } fit)
             {
@@ -702,6 +705,27 @@ public sealed partial class MainWindow
             dialog.IsPrimaryButtonEnabled = selected is not null; previewBitmap = null; Refresh(); ShowRegion();
         };
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) }; timer.Tick += (_, _) => Refresh();
+        onScreen.Click += async (_, _) =>
+        {
+            if (selected is not { IsDisplay: true } target) return;
+            timer.Stop();
+            try
+            {
+                AppWindow.Hide();
+                if (await ScreenRegionPicker.PickAsync(target) is { } rect && selected == target)
+                {
+                    region = CaptureRegion.Fit(rect, target.Width, target.Height);
+                    if (region is null) wholeArea.IsChecked = true;
+                    else partArea.IsChecked = true;
+                    ShowRegion();
+                }
+            }
+            catch (Exception ex) { areaHint.Text = "画面上で選択できませんでした。" + ex.Message; }
+            finally
+            {
+                if (!closing) { AppWindow.Show(); Activate(); timer.Start(); Refresh(); }
+            }
+        };
         // The display or window recorded now (or last time) is chosen again when it is still there.
         string lastKey = switching is not null ? TargetKey(switching.Target) : settings.VideoLastTarget;
         int last = targets.ToList().FindIndex(t => TargetKey(t) == lastKey);

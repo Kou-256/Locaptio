@@ -170,7 +170,7 @@ func (s *State) accept(e Event, c Config) bool {
 			break
 		}
 	}
-	if len([]rune(n)) < 2 || n == "はい" || n == "えー" || n == "うん" || n == "ええ" || n == s.last && !ok && time.Since(s.at) < 12*time.Second && !directRequest.MatchString(compactJapanese.Replace(e.English)) {
+	if n == "" || (c.QA == nil && len([]rune(n)) < 2) || n == "はい" || n == "えー" || n == "うん" || n == "ええ" || n == s.last && !ok && time.Since(s.at) < 12*time.Second && !directRequest.MatchString(compactJapanese.Replace(e.English)) {
 		return false
 	}
 	s.last = n
@@ -261,7 +261,7 @@ func main() {
 		e.English = clip(e.English, 3000)
 		if !e.Manual && !e.Test && (general || c.Grounded || c.Model == "") {
 			e.English = cleanInterviewText(e.English)
-			if !e.Inferred && e.Final && len(s.history) > 0 && s.history[len(s.history)-1].Id != e.Id {
+			if c.QA == nil && !e.Inferred && e.Final && len(s.history) > 0 && s.history[len(s.history)-1].Id != e.Id {
 				// 「経験をお聞かせ」「ください」のように依頼自体が別々に確定した場合。
 				prev := s.history[len(s.history)-1].English
 				if len([]rune(prev)) < 120 && !isQuestion(prev) && !completed.MatchString(prev) && !announcement.MatchString(prev) &&
@@ -294,6 +294,10 @@ func main() {
 			}
 		}
 		interview := history
+		if c.QA != nil && !e.Test {
+			e.English = c.QA.spokenQuestion(e, interview)
+			r.Event = e
+		}
 		history = history[max(0, len(history)-3):]
 		q := questions(e.English)
 		if e.Inferred {

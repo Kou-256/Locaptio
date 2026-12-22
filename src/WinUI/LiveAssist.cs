@@ -1616,6 +1616,7 @@ public sealed partial class MainWindow
                 else AddQuestion(card, $"{e.Time}   {speaker}   {answerKind}", e.English);
                 var answer = QuestionAnswer(r.Text); answer.FontSize = Math.Clamp(settings.AssistAnswerSize, 16, 48);
                 answer.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold; card.Children.Add(answer);
+                if (spokenSet != null) SpokenLog("answer", answer.Text);
                 var u = r.Usage;
                 state.Text = !remote ? $"{label} • {r.Status}" : $"{label} • {r.Status}   {u.Requests}回   入力 {u.Input} / 出力 {u.Output} / キャッシュ {u.Cached}   推定 {u.Cost:F6} / 日 {u.Day:F6} / 月 {u.Month:F6} {(u.Estimated ? "（トークン概算含む）" : "")}";
                 var timing = Label($"{r.Model}   {r.Status}   {r.Ms} ms" + (r.First > 0 ? $"   初回 {r.First} ms" : ""));
@@ -2257,6 +2258,7 @@ public sealed partial class MainWindow
         OpenAssist();
         if (!verify && provider.SelectedIndex == 0)
             state.Text = "質問検出中 • AI回答には設定でローカル LLM を準備するか、API を選択してください";
+        if (spokenSet != null) { SelectSet(spokenSet); Start(); }
         if (verify) _ = VerifyAsync();
         async Task VerifyAsync()
         {
