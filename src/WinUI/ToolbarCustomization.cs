@@ -18,7 +18,8 @@ public sealed partial class MainWindow
         "SearchButton" => "録音内の検索",
         _ => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(item) is { Length: > 0 } name ? name : item.Name
     };
-    private FrameworkElement[] ToolbarItems => MainToolbar.Children.OfType<FrameworkElement>().Where(c => c.Name.Length > 0).ToArray();
+    // 「ボタンを選ぶ」 is not one of the items: it stays last and visible.
+    private FrameworkElement[] ToolbarItems => MainToolbar.Children.OfType<FrameworkElement>().Where(c => c.Name.Length > 0 && c != ToolbarEditButton).ToArray();
 
     /// <summary>Applies the saved order and hidden items. Unknown or new items keep their default position.</summary>
     private void ApplyToolbarLayout()
@@ -48,10 +49,42 @@ public sealed partial class MainWindow
             if (hidden) MainToolbar.Hidden.Add(item);
             if (item is Control control) control.IsTabStop = !hidden;
         }
+        int hiddenCount = MainToolbar.Hidden.Count;
+        ToolbarHiddenBadge.Visibility = hiddenCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ToolbarHiddenCount.Text = hiddenCount.ToString();
+        string tip = hiddenCount > 0 ? $"ツールバーに表示するボタンを選びます。いま {hiddenCount} 個のボタンを隠しています（ここから戻せます）。" : "ツールバーに表示するボタンを選びます。隠したボタンもここから戻せます。";
+        ToolTipService.SetToolTip(ToolbarEditButton, tip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ToolbarEditButton, hiddenCount > 0 ? $"ツールバーのボタンを選ぶ（{hiddenCount} 個を非表示）" : "ツールバーのボタンを選ぶ");
         MainToolbar.InvalidateMeasure(); MainToolbar.InvalidateArrange();
     }
 
-    private string[] CurrentToolbarOrder() => MainToolbar.Children.OfType<FrameworkElement>().Where(c => c.Name.Length > 0).Select(c => c.Name).ToArray();
+    /// <summary>「ボタンを選ぶ」: every toolbar button with a checkbox; changes apply at once and the list stays open.</summary>
+    private void ToolbarEditFlyoutOpening(object? sender, object e)
+    {
+        var panel = new StackPanel { Spacing = 2, MinWidth = 260 };
+        panel.Children.Add(new TextBlock { Text = "ツールバーに表示するボタン", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 2) });
+        panel.Children.Add(new TextBlock { Text = "チェックを外すとツールバーから隠れます。", FontSize = 12, Opacity = .75, TextWrapping = TextWrapping.Wrap, MaxWidth = 300, Margin = new Thickness(0, 0, 0, 6) });
+        var list = new StackPanel { Spacing = 0 };
+        foreach (string name in CurrentToolbarOrder())
+        {
+            var item = ToolbarItems.First(i => i.Name == name);
+            bool fixedItem = AlwaysShown.Contains(name);
+            var box = new CheckBox { Content = ToolbarLabel(item) + (fixedItem ? "（常に表示）" : ""), IsChecked = !MainToolbar.Hidden.Contains(item), IsEnabled = !fixedItem, MinHeight = 32 };
+            box.Click += (_, _) => SetToolbarHidden(name, box.IsChecked != true);
+            list.Children.Add(box);
+        }
+        panel.Children.Add(new ScrollViewer { Content = list, MaxHeight = 380, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(-12, 6, 0, 0) };
+        var order = new HyperlinkButton { Content = "並び順を変える…" };
+        order.Click += (_, _) => { ToolbarEditFlyout.Hide(); SettingsClick(this, new RoutedEventArgs()); settingsNavigation?.Select("本体の表示"); };
+        var reset = new HyperlinkButton { Content = "既定に戻す" };
+        reset.Click += (_, _) => { ResetToolbar(); foreach (var box in list.Children.OfType<CheckBox>()) box.IsChecked = true; };
+        footer.Children.Add(order); footer.Children.Add(reset);
+        panel.Children.Add(footer);
+        ToolbarEditFlyout.Content = panel;
+    }
+
+    private string[] CurrentToolbarOrder() => MainToolbar.Children.OfType<FrameworkElement>().Where(c => c.Name.Length > 0 && c != ToolbarEditButton).Select(c => c.Name).ToArray();
     private void SetToolbarHidden(string name, bool hidden)
     {
         var set = new HashSet<string>(settings.ToolbarHidden ?? []);
@@ -85,7 +118,7 @@ public sealed partial class MainWindow
         if (item is not null && !AlwaysShown.Contains(item.Name))
         {
             var hide = new MenuFlyoutItem { Text = $"「{ToolbarLabel(item)}」を隠す" }; string name = item.Name;
-            hide.Click += (_, _) => { SetToolbarHidden(name, true); Status($"「{ToolbarLabel(item)}」を隠しました。右クリック →「隠した項目を表示」か、設定の「本体の表示」で戻せます。"); };
+            hide.Click += (_, _) => { SetToolbarHidden(name, true); Status($"「{ToolbarLabel(item)}」を隠しました。ツールバー右端の「ボタンを選ぶ」から戻せます。"); };
             menu.Items.Add(hide);
             var left = new MenuFlyoutItem { Text = "左へ移動" }; left.Click += (_, _) => MoveToolbarItem(name, -1); menu.Items.Add(left);
             var right = new MenuFlyoutItem { Text = "右へ移動" }; right.Click += (_, _) => MoveToolbarItem(name, 1); menu.Items.Add(right);

@@ -127,6 +127,16 @@
    <local:FeatureSwitch x:Name="AiCorrectionToggle" Label="AI補正" MinWidth="0" Click="AiCorrectionChanged" AutomationProperties.Name="文字起こしをAIで補正" ToolTipService.ToolTip="文字起こしをローカルAIで補正します。Windows連携は即時反映、Whisperは次回の開始から。LLM環境・既定モデルがない場合は初回のみ自動取得します（ネット接続・数GBの空き容量が必要）。"/>
    <local:FeatureSwitch x:Name="LiveSummaryToggle" Label="ライブ要約" MinWidth="0" Click="LiveSummaryToggleClick" AutomationProperties.Name="ライブ要約" ToolTipService.ToolTip="録音・文字起こし中に、数分ごとの発話をローカルAIが要約して右の欄に追加します。長くなると古いまとまりは「ここまでの流れ」にまとめ直します。録音中でもON/OFFできます。"/>
    <Button x:Name="SearchButton" Click="SearchRecordingClick" AutomationProperties.Name="録音内の文字を検索" ToolTipService.ToolTip="録音の文字起こしを検索し、その発話から再生"><FontIcon Glyph="&#xE721;"/></Button>
+   <!-- Always last and never hidden: says the toolbar is a selection of buttons, and how many are hidden. -->
+   <Button x:Name="ToolbarEditButton" AutomationProperties.Name="ツールバーのボタンを選ぶ" ToolTipService.ToolTip="ツールバーに表示するボタンを選びます。隠したボタンもここから戻せます。">
+    <StackPanel Orientation="Horizontal" Spacing="6">
+     <FontIcon Glyph="&#xE762;"/><TextBlock Text="ボタンを選ぶ"/>
+     <Border x:Name="ToolbarHiddenBadge" Visibility="Collapsed" Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="9" MinWidth="18" Height="18" Padding="5,0" VerticalAlignment="Center">
+      <TextBlock x:Name="ToolbarHiddenCount" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"/>
+     </Border>
+    </StackPanel>
+    <Button.Flyout><Flyout x:Name="ToolbarEditFlyout" Placement="BottomEdgeAlignedLeft" Opening="ToolbarEditFlyoutOpening"/></Button.Flyout>
+   </Button>
   </local:ToolbarPanel></StackPanel>
   <Grid x:Name="CollapsedToolbar" Visibility="Collapsed" ColumnSpacing="8">
    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
