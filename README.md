@@ -1,15 +1,20 @@
 <p align="center"><img src="src/WinUI/Assets/Locaptio.png" width="112" alt="Locaptio icon"></p>
 <h1 align="center">Locaptio</h1>
 <p align="center">Local captions, translation & audio recording for Windows 11</p>
-<p align="center"><b>日本語</b> · <a href="README.en.md">English</a> · <a href="https://locaptio.vercel.app">公式サイト</a> · <a href="https://github.com/Kou-256/Locaptio/releases/download/v1.0.65/Locaptio-Setup-1.0.65-x64.exe">Download</a> · <a href="https://github.com/Kou-256/Locaptio/issues">Issues</a></p>
+<p align="center"><b>日本語</b> · <a href="README.en.md">English</a> · <a href="https://locaptio.vercel.app">公式サイト</a> · <a href="https://github.com/Kou-256/Locaptio/releases/download/v1.0.66/Locaptio-Setup-1.0.66-x64.exe">Download</a> · <a href="https://github.com/Kou-256/Locaptio/issues">Issues</a></p>
 
-**試験機能 [Live Assist](docs/live-assist.md)** は専用ビルドの本体ツールバーから開きます。既定では停止しており、質問候補と既存ローカル LLM はオフラインで動作します。API を選択して許可すると、発話・履歴・関連資料を指定先に送ります。
+**試験機能 [Live Assist](docs/live-assist.md)** は本体ツールバーから開きます。既定では停止しており、質問候補と既存ローカル LLM はオフラインで動作します。API を選択して許可すると、発話・履歴・関連資料を指定先に送ります。
 
 Windows 11向けの、ローカル音声認識・英日翻訳・字幕オーバーレイ・録音アプリです。動画や会議の音声を読みながら、必要な文章と音声を保存できます。
 
 > **開発中の個人プロジェクトです。** 現在の画面表示は主に日本語です。英語の利用説明は [English README](README.en.md) を参照してください。精度と速度は音声・モデル・ハードウェアによって変わります。
 
 本体の「Live Assist」→「Q&A」で、質問と回答を手入力・Excel・CSV・ローカルAIで登録できます。原文照合、AIによる調整、面接練習に対応しています。
+
+## v1.0.66：Live Assist（試験版）が配布版に
+
+- 面接やオンライン会議の字幕から質問を見つけ、自分の資料やローカルAIで回答案を表示する **Live Assist** を、配布版に含めました。本体ツールバーから開きます。
+- 1.0.65 の録画の強制終了対策は、Live Assist 側の「録画を別プロセスで行う」仕組みと組み合わせています。
 
 ## v1.0.65：録画直後に落ちても映像を復元、字幕付き書き出しで終わりが欠けない
 
@@ -185,9 +190,9 @@ Files are decoded in bounded chunks. **Stop** cancels processing and saves compl
 
 Setupは更新時もインストール先の選択画面を表示します。更新ファイルを自動取得する場合でも、**インストールの許可ポップアップ**で「インストールする」を選ぶまでSetupは実行しません。「後で」を選ぶと作業を続けられます。
 
-[**公式サイトからダウンロード**](https://locaptio.vercel.app) · [Windows版Setupを直接ダウンロード](https://github.com/Kou-256/Locaptio/releases/download/v1.0.65/Locaptio-Setup-1.0.65-x64.exe)
+[**公式サイトからダウンロード**](https://locaptio.vercel.app) · [Windows版Setupを直接ダウンロード](https://github.com/Kou-256/Locaptio/releases/download/v1.0.66/Locaptio-Setup-1.0.66-x64.exe)
 
-[**最新版のRelease**](https://github.com/Kou-256/Locaptio/releases/latest) から **Locaptio-Setup-1.0.65-x64.exe** を実行してください。管理者権限なしでインストールし、スタートメニューから起動できます。インストール先は既定で `%LOCALAPPDATA%/Programs/Locaptio` です。ZIP版も引き続き利用できます。
+[**最新版のRelease**](https://github.com/Kou-256/Locaptio/releases/latest) から **Locaptio-Setup-1.0.66-x64.exe** を実行してください。管理者権限なしでインストールし、スタートメニューから起動できます。インストール先は既定で `%LOCALAPPDATA%/Programs/Locaptio` です。ZIP版も引き続き利用できます。
 
 ### 録音の検索・聞き直し（v1.0.39）
 
