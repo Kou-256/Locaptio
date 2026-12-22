@@ -175,7 +175,11 @@ func (s *State) accept(e Event, c Config) bool {
 	}
 	s.last = n
 	s.history = append(s.history, e)
-	if len(s.history) > 32 {
+	limit := 32
+	if c.QA != nil {
+		limit = 512
+	}
+	if len(s.history) > limit {
 		s.history = s.history[1:]
 	}
 	s.count += len([]rune(n))
@@ -248,6 +252,7 @@ func main() {
 	index := buildIndex(c.Docs)
 	var s State
 	var u Usage
+	shown := map[string]int64{}
 	for e := range queue {
 		if e.Feedback != "" {
 			s.remember(e.Feedback)
@@ -288,6 +293,7 @@ func main() {
 				break
 			}
 		}
+		interview := history
 		history = history[max(0, len(history)-3):]
 		q := questions(e.English)
 		if e.Inferred {
@@ -323,7 +329,16 @@ func main() {
 		}
 		var qaDocs []Doc
 		if c.QA != nil && !e.Test {
-			pairs, refs, generate := c.QA.resolve(e)
+			pairs := c.QA.recommend(e.English, interview, shown, e.Id)
+			var refs []Doc
+			generate := false
+			if len(pairs) == 0 {
+				pairs, refs, generate = c.QA.resolve(e)
+			} else {
+				for _, p := range pairs {
+					shown[p.Question] = e.Id
+				}
+			}
 			qaDocs = refs
 			var answers, matched []string
 			for _, p := range pairs {
