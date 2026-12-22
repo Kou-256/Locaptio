@@ -111,8 +111,14 @@ public sealed partial class MainWindow
             await Task.Delay(500);
             for (int i = 0; i < 1200 && (exclusiveTask || captionStop is not null); i++) await Task.Delay(100);
             double at = playbackDocument!.Phrases[1].Seconds + .5;
-            double before = File.Exists(burned) ? await BottomBrightnessAsync(recorded, at) : 0, after = File.Exists(burned) ? await BottomBrightnessAsync(burned, at) : 0;
+            double before = await BottomBrightnessAsync(recorded, at), after = File.Exists(burned) ? await BottomBrightnessAsync(burned, at) : 0;
             log.Add($"bright pixels in the lower fifth: original {before:P2}, subtitled {after:P2}");
+            // The whole recording is exported, its last second included (Windows took the last keyframe as its end before).
+            double recordedLength = (await (await StorageFile.GetFileFromPathAsync(recorded)).Properties.GetVideoPropertiesAsync()).Duration.TotalSeconds;
+            double editLength = (await Windows.Media.Editing.MediaClip.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(recorded))).OriginalDuration.TotalSeconds;
+            double burnedLength = File.Exists(burned) ? (await (await StorageFile.GetFileFromPathAsync(burned)).Properties.GetVideoPropertiesAsync()).Duration.TotalSeconds : 0;
+            log.Add($"length: recorded {recordedLength:F2}s, as Windows' editor sees it {editLength:F2}s, subtitled copy {burnedLength:F2}s");
+            Check(Math.Abs(editLength - recordedLength) < .1 && Math.Abs(burnedLength - recordedLength) < .15, "the subtitled copy keeps the whole recording");
             Check(File.Exists(burned) && File.Exists(Path.ChangeExtension(burned, ".srt")) && after > before + .005, "subtitles burned into the copy and SRT saved");
             Check(File.Exists(recorded) && new FileInfo(recorded).Length > 0, "original video unchanged");
 

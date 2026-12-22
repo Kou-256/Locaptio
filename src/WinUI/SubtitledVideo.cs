@@ -50,6 +50,13 @@ public sealed partial class MainWindow
         string work = Path.Combine(Path.GetTempPath(), "Locaptio-burn-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(work);
         try
         {
+            // The video may be one the user brought in, so a copy is given its full length (Mp4Repair.HasSeekIndex), not the file.
+            if (await Task.Run(() => Mp4Repair.HasSeekIndex(video)))
+            {
+                string copy = Path.Combine(work, "source.mp4");
+                await Task.Run(() => { File.Copy(video, copy); Mp4Repair.DropSeekIndex(copy); }, token);
+                video = copy;
+            }
             var composition = new MediaComposition();
             var clip = await MediaClip.CreateFromFileAsync(await StorageFile.GetFileFromPathAsync(video));
             composition.Clips.Add(clip);

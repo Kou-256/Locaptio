@@ -48,6 +48,7 @@ public sealed partial class MainWindow
             double offset;
             if (PlaybackClock.IsVideo(c.Target))
             {
+                await Task.Run(() => DropSeekIndex(c.Target));
                 var clip = await Windows.Media.Editing.MediaClip.CreateFromFileAsync(await Windows.Storage.StorageFile.GetFileFromPathAsync(c.Target));
                 offset = clip.OriginalDuration.TotalSeconds;
                 string joined = Path.Combine(Path.GetDirectoryName(c.Target)!, Path.GetFileNameWithoutExtension(c.Target) + ".joining.mp4");

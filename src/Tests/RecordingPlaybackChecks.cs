@@ -54,6 +54,13 @@ internal static class RecordingPlaybackChecks
                 string lost = Path.Combine(directory, "旧形式.mp4"); File.WriteAllBytes(lost, [.. Box("ftyp", "isom"u8.ToArray(), U32(0)), .. Box("mdat", new byte[64])[..40]]);
                 string noFragment = Path.Combine(directory, "断片なし.mp4"); File.WriteAllBytes(noFragment, [.. Box("ftyp", "isom"u8.ToArray(), U32(0)), .. moov, .. Box("moof", Box("mfhd", U32(0, 1)))[..20]]);
                 Check(!Mp4Repair.Repair(lost) && !Mp4Repair.Repair(noFragment) && SessionAutosave.RecoverRecording(cut) == cut && SessionAutosave.RecoverRecording(lost) is null, "Unrecoverable MP4 accepted");
+                // A finished recording whose index lists keyframes: replaced by an empty index (Windows' editor reads the full length then).
+                byte[] tfra = Box("tfra", U32(0x01000000, 7, 0, 2), new byte[16], U32(30000), new byte[4], U32(30030), new byte[3]);
+                byte[] listed = Box("mfra", tfra, Box("mfro", U32(0, (uint)(8 + tfra.Length + 16))));
+                string finished = Path.Combine(directory, "停止済み.mp4"); File.WriteAllBytes(finished, [.. whole, .. listed]);
+                bool had = Mp4Repair.HasSeekIndex(finished), dropped = Mp4Repair.DropSeekIndex(finished); byte[] after = File.ReadAllBytes(finished);
+                Check(had && dropped && after.Length == whole.Length + 24 && after.AsSpan(0, whole.Length).SequenceEqual(whole) && after.AsSpan(after.Length - 20, 4).SequenceEqual("mfra"u8)
+                    && !Mp4Repair.HasSeekIndex(finished) && !Mp4Repair.DropSeekIndex(finished) && !Mp4Repair.HasSeekIndex(cut) && !Mp4Repair.HasSeekIndex(lost), "Seek index of a finished MP4 not emptied");
             }
             var timed = new RecordingPhrase(1, 1, 0, "Hello world", null, 1, "en", 2, [new(0, 5, 0, 1), new(6, 5, 1, 2)]);
             Check(PlaybackHighlight.Range(timed, timed.Text, 1.2, 2, "word") == (6, 5), "Timed word highlight failed");

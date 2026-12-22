@@ -37,7 +37,7 @@ public sealed partial class MainWindow
     private TaskCompletionSource<CaptureChoice>? videoSwitchRequest;
     private Func<Task<CaptureChoice?>>? switchChoiceForVerification;
     /// <summary>One started recorder writing one file.</summary>
-    private sealed record VideoRun(Recorder Recorder, RecordingSourceBase Source, long Started, Task<string?> Completed, string Note);
+    private sealed record VideoRun(Recorder Recorder, RecordingSourceBase Source, long Started, Task<string?> Completed, string Note, Stream Output);
 
     private void SetVideoChecked(bool value)
     {
@@ -184,7 +184,10 @@ public sealed partial class MainWindow
             {
                 // Fragments are written as they are made: if Locaptio is closed while recording, the video up to that
                 // point can be recovered (Mp4Repair). A single-piece MP4 would keep its index until the end and be lost.
-                Framerate = choice.Framerate, Quality = quality, IsHardwareEncodingEnabled = true, IsMp4FastStartEnabled = false, IsFragmentedMp4Enabled = true,
+                // A fixed frame rate keeps fragments coming while the screen does not change: with frames only on change,
+                // a quiet screen wrote nothing for many seconds and a crash then left an empty file. Hardware encoding
+                // only (set per attempt): the software encoder then left out about a second, so the video ran short.
+                Framerate = choice.Framerate, Quality = quality, IsHardwareEncodingEnabled = true, IsMp4FastStartEnabled = false, IsFragmentedMp4Enabled = true, IsFixedFramerate = true,
                 Encoder = new H264VideoEncoder { BitrateMode = H264BitrateControlMode.Quality }
             },
             MouseOptions = new MouseOptions { IsMousePointerEnabled = choice.Cursor, IsMouseClicksDetected = choice.Cursor && choice.Clicks }
@@ -214,19 +217,23 @@ public sealed partial class MainWindow
             if (choice.Target.IsDisplay && choice.Region is { } region) source.SourceRect = new ScreenRect(region.X, region.Y, region.Width, region.Height);
             source.IsVideoFramePreviewEnabled = true; source.VideoFramePreviewSize = new ScreenSize(320, 0);
             source.OnFrameRecorded += (_, e) => PushPreview(e.BitmapData);
-            Recorder? recorder = null; bool running = false;
+            Recorder? recorder = null; bool running = false; Stream? output = null;
             try
             {
                 if (attemptIndex < videoAttemptsToFailForVerification) throw new IOException("simulated encoder failure");
-                var options = VideoOptions(choice, source); options.VideoEncoderOptions.IsHardwareEncodingEnabled = attempt.Hardware;
+                var options = VideoOptions(choice, source); options.VideoEncoderOptions.IsHardwareEncodingEnabled = options.VideoEncoderOptions.IsFixedFramerate = attempt.Hardware;
                 recorder = await Task.Run(() => Recorder.CreateRecorder(options), token);
                 recorder.OnStatusChanged += (_, e) => { if (e.Status == RecorderStatus.Recording) started.TrySetResult(Stopwatch.GetTimestamp()); };
                 recorder.OnRecordingComplete += (_, _) => completed.TrySetResult(null);
                 recorder.OnRecordingFailed += (_, e) => completed.TrySetResult(string.IsNullOrWhiteSpace(e.Error) ? "不明なエラー" : e.Error);
                 videoRecorder = recorder;
-                var starting = recorder; await Task.Run(() => starting.Record(path), token);
+                // The library writes into this stream, unbuffered: each fragment reaches Windows as soon as it is made,
+                // so a crash keeps everything recorded so far. Given a path, Media Foundation buffers the file itself and
+                // a crash in the first seconds (or a long quiet stretch, which encodes small) left an empty MP4.
+                output = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.Read, bufferSize: 0);
+                var starting = recorder; var stream = output; await Task.Run(() => starting.Record(stream), token);
                 var first = await Task.WhenAny(started.Task, completed.Task, Task.Delay(TimeSpan.FromSeconds(20), token));
-                if (first == started.Task) { running = true; videoSource = source; return new(recorder, source, await started.Task, completed.Task, attempt.Note); }
+                if (first == started.Task) { running = true; videoSource = source; return new(recorder, source, await started.Task, completed.Task, attempt.Note, output); }
                 if (first != completed.Task) throw new TimeoutException("録画が20秒以内に始まりませんでした。対象のウィンドウが表示されているか確認してください。");
                 failures.Add(await completed.Task ?? "開始前に終了しました");
             }
@@ -238,6 +245,7 @@ public sealed partial class MainWindow
                 {
                     if (ReferenceEquals(videoRecorder, recorder)) videoRecorder = null;
                     if (recorder is not null) { var failed = recorder; await Task.Run(() => failed.Dispose()); }
+                    output?.Dispose();
                     try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { }
                 }
             }
@@ -258,6 +266,9 @@ public sealed partial class MainWindow
         if (ReferenceEquals(videoRecorder, run.Recorder)) videoRecorder = null;
         if (ReferenceEquals(videoSource, run.Source)) videoSource = null;
         await Task.Run(() => run.Recorder.Dispose());
+        string? file = (run.Output as FileStream)?.Name;
+        run.Output.Dispose();
+        if (error is null && file is not null) await Task.Run(() => DropSeekIndex(file));
         return error;
     }
 
@@ -272,6 +283,7 @@ public sealed partial class MainWindow
             if (choice.HideLocaptio) ExcludeFromCapture(true);
             var countdown = videoCountdown; videoCountdown = null;
             Status("録画の準備をしています。「● 録画中」に変わってから録画されます…");
+            MarkRecordingInProgress(path);
             run = await StartVideoRunAsync(path, choice, token);
             if (recordingTranscript is not null) recordingTranscript.Started = run.Started;
             recordingStarted = run.Started;
@@ -345,6 +357,7 @@ public sealed partial class MainWindow
             if (parts.Count > 0) await JoinRecordedPartsAsync(parts, path, choice.Framerate);
             if (File.Exists(path) && new FileInfo(path).Length > 0) await FinishRecordingIndexAsync(path);
             else Status("録画ファイルが作成されませんでした。");
+            ClearRecordingInProgress();
             SetVideoChecked(false); RecordToggle.IsEnabled = VideoToggle.IsEnabled = true; RecordingIndicator.Visibility = Visibility.Collapsed;
             StopButton.IsEnabled = captionStop is not null; StartButton.IsEnabled = !closing && captionStop is null;
         }
@@ -393,8 +406,19 @@ public sealed partial class MainWindow
         return profile;
     }
 
+    /// <summary>
+    /// Lets Windows' editing components see a recording's full length (<see cref="Mp4Repair.HasSeekIndex"/>). Only for
+    /// Locaptio's own recordings; recordings made before this was done at stop are fixed when they are next edited.
+    /// </summary>
+    internal static void DropSeekIndex(string path)
+    {
+        try { Mp4Repair.DropSeekIndex(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
     internal static async Task JoinVideosAsync(IReadOnlyList<string> videos, string output, int framerate, IProgress<double>? progress = null)
     {
+        foreach (var video in videos) await Task.Run(() => DropSeekIndex(video));
         var composition = new Windows.Media.Editing.MediaComposition();
         foreach (var video in videos) composition.Clips.Add(await Windows.Media.Editing.MediaClip.CreateFromFileAsync(await Windows.Storage.StorageFile.GetFileFromPathAsync(video)));
         var first = composition.Clips[0].GetVideoEncodingProperties();

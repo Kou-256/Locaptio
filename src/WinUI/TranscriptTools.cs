@@ -38,6 +38,9 @@ public sealed partial class MainWindow
     {
         // Each process writes its own snapshot, so a second window never takes over a running session.
         string folder = VerificationRun ? Path.Combine(Path.GetTempPath(), "Locaptio-verify-autosave-" + Environment.ProcessId) : Path.GetDirectoryName(SessionAutosave.DefaultPath)!;
+        // Self-checks that crash one process and recover in the next share a folder.
+        var arguments = Environment.GetCommandLineArgs(); int shared = Array.IndexOf(arguments, "--autosave-folder");
+        if (VerificationRun && shared >= 0 && shared + 1 < arguments.Length) folder = arguments[shared + 1];
         autosavePath = Path.Combine(folder, $"session-{Environment.ProcessId}.json"); pendingRecoveryPath = Path.Combine(folder, "pending.json");
         autosaveTimer.Tick += (_, _) => WriteAutosave(); autosaveTimer.Start();
         history.CollectionChanged += (_, _) => EmptyState.Visibility = history.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -84,7 +87,7 @@ public sealed partial class MainWindow
                 mark.Items.Add(item);
             }
         };
-        Root.Loaded += (_, _) => { if (!VerificationRun) FindInterruptedSession(); };
+        Root.Loaded += (_, _) => { if (!VerificationRun || Environment.GetCommandLineArgs().Contains("--verify-interrupted-recording")) FindInterruptedSession(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-transcript-tools")) await VerifyTranscriptToolsAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-real-tools")) await VerifyRealToolsAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-content-check")) await VerifyContentCheckAsync(); };
@@ -96,6 +99,8 @@ public sealed partial class MainWindow
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-translation-modes")) await VerifyTranslationModesAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-site-screenshots")) await VerifySiteScreenshotsAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-video")) await VerifyVideoAsync(); };
+        Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-video-crash")) await VerifyVideoCrashAsync(); };
+        Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-interrupted-recording")) await VerifyInterruptedRecordingAsync(); };
     }
 
     private CaptionUpdate? FindCaption(long id)
@@ -624,7 +629,10 @@ public sealed partial class MainWindow
             // Keep the most recent interrupted session for the user to decide on; older ones were already offered.
             if (orphans.Length > 0 && SessionAutosave.TryLoad(orphans[0]) is not null) { File.Copy(orphans[0], pendingRecoveryPath, true); }
             foreach (string orphan in orphans) SessionAutosave.Discard(orphan);
-            if (SessionAutosave.TryLoad(pendingRecoveryPath) is not { } snapshot) { SessionAutosave.Discard(pendingRecoveryPath); return; }
+            var pending = SessionAutosave.TryLoad(pendingRecoveryPath);
+            // Recordings without a transcript have no snapshot; they are repaired on their own (the session's own is skipped).
+            FindInterruptedRecordings(folder, running, pending?.RecordingPath);
+            if (pending is not { } snapshot) { SessionAutosave.Discard(pendingRecoveryPath); return; }
             RecoveryNotice.Message = $"{snapshot.SavedAt:M月d日 H:mm} まで自動保存した {snapshot.Rows.Length} 件の発話があります" + (snapshot.RecordingPath is null ? "。" : "（録音中でした）。") + "アプリが正常に終了しなかったため残っています。";
             RecoveryNotice.IsOpen = true; RecoverMenuItem.IsEnabled = true;
         }
