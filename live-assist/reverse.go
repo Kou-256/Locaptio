@@ -9,7 +9,7 @@ import (
 )
 
 // 「経験はありますか」のような応募者への質問とは区別する。
-var invitation = regexp.MustCompile("(逆質問|ご?質問|聞いておきたいこと|聞きたいこと|確認したいこと|気になったこと|気になること|気になる点|尋ねたいこと)(は|が|も|などは|など|とか|って)?(何か|なにか)?(あります|ございます|あるでしょう|ありますでしょう|ございますでしょう|ありません|ございません)か$|について(何か|なにか)?(聞きたい|聞いておきたい)ですか$|逆質問(をお願いします)?$")
+var invitation = regexp.MustCompile("(逆質問|ご?質問|聞いておきたいこと|聞きたいこと|知りたいこと|確認しておきたいこと|聞いてみたいこと|お聞きになりたいこと|確認したいこと|気になったこと|気になること|気になる点|尋ねたいこと)(は|が|も|などは|など|とか|って)?(何か|なにか)?(あったりします|あります|ございます|あるでしょう|ありますでしょう|ございますでしょう|ありません|ございません)か$|について(何か|なにか)?(聞きたい|聞いておきたい)ですか$|逆質問(をお願いします)?$")
 var explained = regexp.MustCompile("弊社|当社|私たち|うちでは|説明しました|を採用して|仕組みです|ようにしています|を設けて")
 var followOn = regexp.MustCompile("ほかに|他に|もう一つ|もうひとつ|ほかにも")
 var askBack = regexp.MustCompile("ですか|ますか|しょうか|せんか|教えて|伺え|伺い|お聞き|お聞かせ|知りたい|聞きたい|ください|[?？]")
@@ -21,7 +21,7 @@ var interviewTopics = []*regexp.Regexp{
 	regexp.MustCompile("半導体|電子部品|歩留まり|歩留り|検査|欠陥|[xｘ]線|エックス線"),
 	regexp.MustCompile("ロボット|ロボコン|自動化|自律型実験|試料を受け渡す"),
 	regexp.MustCompile("回路|制御|機構|ハードウェア|ソフトウェア|プログラム|ノイズ|cad|eda"),
-	regexp.MustCompile("共創|共同研究|共同開発|社外|産学|kyolabs|innovation plaza"),
+	regexp.MustCompile("共創|共同研究|共同開発|産学連携|社外|産学|kyolabs|innovation plaza"),
 }
 
 func reverseTerms(text string) map[string]bool {
@@ -120,8 +120,9 @@ func (set *QuestionSet) recommend(prompt string, history []Event, shown map[stri
 		if prior, ok := shown[o.pair.Question]; ok && prior != id {
 			o.score -= 1000
 		}
-		if norm(prompt) == norm(o.pair.Question) && !followOn.MatchString(prompt) && len(focus) > 0 {
-			o.score += 5
+		if qaNorm(prompt) == qaNorm(o.pair.Question) && !followOn.MatchString(prompt) && len(focus) > 0 {
+			// A specific follow-up takes precedence even if it appeared in a previous shortlist.
+			o.score += 2000
 		}
 		// Avoid asking again when the question itself was spoken or the requested detail was explained.
 		detailKey := norm(detail)

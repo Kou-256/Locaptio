@@ -8,6 +8,9 @@ export const updates = {
     latest: '最新',
     all: 'すべての変更履歴を見る（GitHub）',
     items: [
+      ['1.0.67', '画面上で録画範囲を選択', [
+        '録画設定の「画面上で選択」で、ディスプレイを直接ドラッグして範囲を指定できます。Esc キーか右クリックで取り消せます。',
+        'Live Assist の Q&A が、複数の字幕に分かれた質問や言い換えに対応しました。逆質問では指定した話題を優先します。']],
       ['1.0.66', 'Live Assist（試験版）が復活', [
         '字幕から質問を見つけて回答案を表示する試験機能 **Live Assist** を配布版に含めました。1.0.65 に更新すると使えなくなっていた問題を解消します。',
         '録画は別のプロセスで行い、アプリが落ちても録画ファイルを最後まで書き終えます。']],
@@ -89,6 +92,9 @@ export const updates = {
     latest: 'Latest',
     all: 'See the full changelog (GitHub)',
     items: [
+      ['1.0.67', 'Select a recording region on screen', [
+        'Choose “Select on screen” and drag on the display to set a recording region. Press Esc or right-click to cancel.',
+        'Live Assist Q&A now matches more paraphrases and questions split across captions. Suggested questions prioritize the requested topic.']],
       ['1.0.66', 'Live Assist (experimental) is back', [
         'The experimental **Live Assist**, which finds questions in captions and shows draft answers, now ships in the release build; updating to 1.0.65 had removed it.',
         'Screen recording runs in its own process, which finishes the file even if the app closes unexpectedly.']],

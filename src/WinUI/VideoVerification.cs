@@ -235,9 +235,12 @@ public sealed partial class MainWindow
                     SetKeepOnTop(true); Activate(); await Task.Delay(400);
                     var window = AppWindow; var windowTarget = new CaptureTarget(false, "", hwnd, "Locaptio（検証）", window.Size.Width, window.Size.Height);
                     var start = CaptureRegion.Fit(new(window.Position.X - bounds.Left + 40, window.Position.Y - bounds.Top + 40, Math.Min(640, window.Size.Width - 80), Math.Min(400, window.Size.Height - 80)), bounds.Width, bounds.Height)!.Value;
+                    var dragged = await ScreenRegionPicker.PickAsync(display, start);
+                    Check(dragged == start, $"direct screen region reverse drag ({dragged}, expected {start})");
+                    Activate();
                     string requested2 = Path.Combine(work, "範囲録画.mp4");
                     recordingFilePickerForVerification = () => Task.FromResult<string?>(requested2);
-                    var choice = new CaptureChoice(display, false, false, false, false, 30, "standard", 0, false, false, start);
+                    var choice = new CaptureChoice(display, false, false, false, false, 30, "standard", 0, false, false, dragged == start ? dragged : start);
                     captureChoiceForVerification = () => Task.FromResult<CaptureChoice?>(choice);
                     VideoToggleClick(VideoToggle, new RoutedEventArgs());
                     for (int i = 0; i < 200 && !(VideoRecording && recordingTranscript?.Started != long.MaxValue && videoSource is not null); i++) await Task.Delay(100);
