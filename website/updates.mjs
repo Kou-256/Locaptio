@@ -8,6 +8,9 @@ export const updates = {
     latest: '最新',
     all: 'すべての変更履歴を見る（GitHub）',
     items: [
+      ['1.0.65', '録画直後に落ちても映像を復元', [
+        '録画を始めて数秒でLocaptioが強制終了しても、次の起動時に**そこまでの映像を復元**し、「開く」で再生できます。文字起こしがない録画も対象です。',
+        '字幕付き動画の書き出しや録画のつなぎ合わせで、**最後の約1秒が欠けていた問題**を直しました。']],
       ['1.0.64', 'Bluetoothヘッドホンでも文字起こし', [
         '音声のプルダウンに**接続中の出力機器**（Bluetoothヘッドホンなど）が並びます。選ぶとその機器が既定の出力になり、ヘッドホンで聞きながら文字起こしできます。',
         '既定ではない出力からだけ音が出ていて文字起こしされないときは、警告とワンクリックの切り替えボタンを表示します。']],
@@ -83,6 +86,9 @@ export const updates = {
     latest: 'Latest',
     all: 'See the full changelog (GitHub)',
     items: [
+      ['1.0.65', 'Recover a video after an early crash', [
+        'If Locaptio is closed a few seconds into a recording, the next start **recovers the video up to that point** and opens it with one click, even without a transcript.',
+        'Subtitled exports and joined recordings **no longer lose their last second** or so.']],
       ['1.0.64', 'Transcribe with Bluetooth headphones', [
         'The audio menu lists the **connected playback devices** (Bluetooth headphones and so on); choosing one makes it the default output, so you can listen in headphones while transcribing.',
         'When sound plays only on a non-default device and nothing is transcribed, a warning offers a one-click switch.']],
