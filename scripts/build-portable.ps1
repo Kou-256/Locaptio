@@ -101,7 +101,28 @@ try {
         if (-not $?) { throw 'Signing failed' }
     }
     $archive = Join-Path $distribution "Locaptio-$version-win-x64.zip"
-    Compress-Archive -LiteralPath $app -DestinationPath $archive -CompressionLevel Optimal -Force
+    # Not Compress-Archive: right after signing, OneDrive or the virus scanner can still hold a file open, and
+    # Compress-Archive then stops with "Stream was not readable". Files are opened shared and retried for a while.
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+    $parent = [IO.Path]::GetDirectoryName($app)
+    $zip = [IO.Compression.ZipFile]::Open($archive, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        # desktop.ini: written by Explorer/OneDrive into the staging folder, not part of the app.
+        foreach ($file in Get-ChildItem -LiteralPath $app -Recurse -File | Where-Object Name -ne 'desktop.ini') {
+            $source = $null
+            for ($attempt = 1; $null -eq $source; $attempt++) {
+                try { $source = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]'ReadWrite, Delete') }
+                catch [IO.IOException] { if ($attempt -ge 60) { throw "Cannot read $($file.FullName) for the ZIP: $($_.Exception.Message)" }; Start-Sleep -Milliseconds 500 }
+            }
+            try {
+                $zipEntry = $zip.CreateEntry($file.FullName.Substring($parent.Length + 1).Replace('\', '/'), [IO.Compression.CompressionLevel]::Optimal)
+                $zipEntry.LastWriteTime = $file.LastWriteTime
+                $output = $zipEntry.Open()
+                try { $source.CopyTo($output) } finally { $output.Dispose() }
+            } finally { $source.Dispose() }
+        }
+    } finally { $zip.Dispose() }
     $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $([IO.Path]::GetFileName($archive))" | Set-Content (Join-Path $distribution 'SHA256SUMS.txt') -Encoding ascii
     Write-Output "Portable folder: $app"
