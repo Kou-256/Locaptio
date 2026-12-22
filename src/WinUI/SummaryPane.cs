@@ -16,7 +16,15 @@ public sealed partial class MainWindow
     private long toolLlmUsed;
     private DispatcherTimer? toolLlmTimer;
     /// <summary>The LLM already loaded for live AI correction/translation, or one kept for summaries.</summary>
+    private readonly SemaphoreSlim llmStartup = new(1);
     private async Task<LocalLlmBackend> SummaryLlmAsync(CancellationToken token)
+    {
+        // A question may arrive while Live Assist or summaries are warming the same model.
+        await llmStartup.WaitAsync(token);
+        try { return await GetOrStartLlmAsync(token); }
+        finally { llmStartup.Release(); }
+    }
+    private async Task<LocalLlmBackend> GetOrStartLlmAsync(CancellationToken token)
     {
         if (prepared is { Llm: { } live, LlmReady.IsCompletedSuccessfully: true }) return live;
         bool cpu = settings.CpuOnly || settings.InferenceDevice == "cpu";
@@ -60,15 +68,40 @@ public sealed partial class MainWindow
     {
         // Popped out: the separate window is the summary pane.
         if (summaryWindow is not null) { if (visible) summaryWindow.Activate(); else summaryWindow.Close(); return; }
-        SummaryPane.Width = Math.Clamp(settings.SummaryPaneWidth, 260, Math.Max(260, Root.ActualWidth > 0 ? Root.ActualWidth * .7 : 900));
-        SummaryPane.Visibility = SummaryResizeGrip.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        SummaryResizeGrip.Margin = new Thickness(0, 24, SummaryPane.Width + 2, 24);
-        // The pane sits beside the transcript rather than over it.
-        double reserved = visible ? SummaryPane.Width + 10 : 0;
-        CaptionList.Margin = new Thickness(0, 0, reserved, 0); Header.Margin = new Thickness(0, 0, reserved, 0);
-        ResumeHistoryButton.Margin = new Thickness(0, 0, 24 + reserved, 12);
+        SummaryPane.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        ArrangeSupportPanes();
         if (visible) EnsurePlaybackSpace();
     }
+
+    private void ArrangeSupportPanes()
+    {
+        bool assist = AssistPane.Visibility == Visibility.Visible;
+        bool summary = SummaryPane.Visibility == Visibility.Visible;
+        double width = Root.ActualWidth > 0 ? Root.ActualWidth : 1080;
+        double max = assist ? width - 610 : width * .7;
+        double min = assist ? Math.Clamp(width * .3, 190, 260) : 260;
+        SummaryPane.Width = Math.Clamp(settings.SummaryPaneWidth, min, Math.Max(min, max));
+        SummaryResizeGrip.Visibility = summary ? Visibility.Visible : Visibility.Collapsed;
+        double reserved = summary ? SummaryPane.Width + 10 : 0;
+        SummaryResizeGrip.Margin = new Thickness(0, 24, Math.Max(0, reserved - 8), 24);
+        AssistWorkspace.Margin = new Thickness(0, 0, assist ? reserved : 0, 0);
+        Header.Margin = CaptionList.Margin = new Thickness(0, 0, assist ? 0 : reserved, 0);
+        ResumeHistoryButton.Margin = new Thickness(0, 0, 24 + (assist ? 0 : reserved), 12);
+        EmptyState.Visibility = !assist && history.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        PlaybackTitle.Visibility = AnswerGrip.Visibility = AssistPane.Visibility;
+        OwnPane.Visibility = LogGrip.Visibility = assist && !UseWindowsCaptionEngine && assistInput is AssistInput.Separate or AssistInput.Microphone
+            ? Visibility.Visible : Visibility.Collapsed;
+        PlaybackPane.BorderThickness = new Thickness(assist ? 1 : 0);
+        PlaybackPane.Padding = assist ? new Thickness(0, 9, 0, 6) : new Thickness(0);
+        PlaybackTitle.Text = assistInput switch
+        {
+            AssistInput.Mixed => "会話の文字起こし • PC音声＋マイク",
+            AssistInput.Microphone => "マイクの文字起こし",
+            _ => "PC音声の文字起こし"
+        };
+        ApplyAssistSplit();
+    }
+
     private void ClearSummary()
     {
         summaryItems = []; ResetLiveSummary();

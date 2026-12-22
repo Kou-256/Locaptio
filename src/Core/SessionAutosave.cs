@@ -39,7 +39,7 @@ public static class SessionAutosave
                 var snapshot = JsonSerializer.Deserialize<AutosaveSnapshot>(File.ReadAllText(candidate));
                 if (snapshot is not { Version: 1, Rows: not null }) continue;
                 var rows = snapshot.Rows.Where(r => r is not null && !string.IsNullOrWhiteSpace(r.Text) && double.IsFinite(r.Seconds) && r.Seconds >= 0).OrderBy(r => r.Id).ToArray();
-                if (rows.Length == 0 || rows.Select(r => r.Id).Distinct().Count() != rows.Length) continue;
+                if ((rows.Length == 0 && snapshot.RecordingPath?.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) != true) || rows.Select(r => r.Id).Distinct().Count() != rows.Length) continue;
                 return snapshot with { Rows = rows, Bookmarks = snapshot.Bookmarks?.Where(b => b is not null && double.IsFinite(b.Seconds) && b.Seconds >= 0 && !string.IsNullOrWhiteSpace(b.Label)).ToArray() };
             }
             catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { }
@@ -51,6 +51,9 @@ public static class SessionAutosave
         foreach (string file in new[] { path, path + ".bak", path + ".tmp" })
             try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
+
+    public static string VideoWriterName(string path) => "Locaptio-Video-" + Convert.ToHexString(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant())));
 
     /// <summary>
     /// Makes the audio of an interrupted recording playable and returns its path, or null when
@@ -74,7 +77,17 @@ public static class SessionAutosave
             if (File.Exists(recovered)) return RepairWave(recovered) ? recovered : null;
             if (!File.Exists(recordingPath)) return null;
             // A video cut off while recording: everything up to its last complete fragment is kept.
-            if (Path.GetExtension(recordingPath).Equals(".mp4", StringComparison.OrdinalIgnoreCase)) return Mp4Repair.Repair(recordingPath) ? recordingPath : null;
+            if (Path.GetExtension(recordingPath).Equals(".mp4", StringComparison.OrdinalIgnoreCase))
+            {
+                // A fast restart can overlap the last encoder flush. Never repair a live file.
+                if (OperatingSystem.IsWindows() && EventWaitHandle.TryOpenExisting(VideoWriterName(recordingPath), out var writer))
+                {
+                    using (writer)
+                        if (!writer.WaitOne(TimeSpan.FromSeconds(15)))
+                            throw new TimeoutException("録画の保存処理中です。しばらく待ってからもう一度復元してください。");
+                }
+                return Mp4Repair.Repair(recordingPath) ? recordingPath : null;
+            }
             return !Path.GetExtension(recordingPath).Equals(".wav", StringComparison.OrdinalIgnoreCase) || RepairWave(recordingPath) ? recordingPath : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }

@@ -25,6 +25,9 @@ public sealed class DownwardSelector : UserControl
     private ScrollViewer? parentScroll;
     private object[] items = [];
     private int selectedIndex = -1;
+    internal DataTemplate ItemTemplate { set => list.ItemTemplate = value; }
+    internal bool IsOpen => popup.IsOpen;
+    public double ButtonHeight { get => button.Height; set => button.Height = value; }
     public Window? OwnerWindow { get; set; }
     public event EventHandler? SelectionChanged;
     /// <summary>The text shown for the selected item.</summary>
@@ -56,15 +59,29 @@ public sealed class DownwardSelector : UserControl
         get => selectedIndex >= 0 ? items[selectedIndex] : null;
         set => SelectedIndex = Array.IndexOf(items, value);
     }
-    public DownwardSelector()
+    public DownwardSelector() : this(null) { }
+    internal DownwardSelector(UIElement? icon)
     {
         var row = new Grid { ColumnSpacing = 12 };
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        if (icon != null)
+        {
+            label.TextAlignment = TextAlignment.Left;
+            list.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            var style = new Style { TargetType = typeof(ListViewItem) };
+            style.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Left));
+            list.ItemContainerStyle = style;
+            row.ColumnSpacing = 7;
+            row.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = GridLength.Auto });
+            row.Children.Add(icon);
+            Grid.SetColumn(label, 1);
+        }
         row.Children.Add(label);
         var arrow = new FontIcon { Glyph = "\uE70D", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(arrow, 1); row.Children.Add(arrow);
+        Grid.SetColumn(arrow, row.ColumnDefinitions.Count - 1); row.Children.Add(arrow);
         button = new Button { Content = row, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, MinHeight = 32, CornerRadius = new CornerRadius(4) };
+        if (icon != null) button.Padding = new Thickness(10, 0, 10, 0);
         Content = button;
         menu = new Border
         {
@@ -74,7 +91,9 @@ public sealed class DownwardSelector : UserControl
             RequestedTheme = ElementTheme.Dark
         };
         popup.Child = menu;
-        menu.SizeChanged += (_, _) => popup.HorizontalOffset = Math.Max(8, Math.Min(menuAnchorX, menuWindowWidth - menu.ActualWidth - 8));
+        menu.SizeChanged += (_, _) => AlignMenu();
+        popup.Opened += (_, _) => LayoutUpdated += CheckAnchor;
+        popup.Closed += (_, _) => LayoutUpdated -= CheckAnchor;
         button.Click += (_, _) => { if (popup.IsOpen) popup.IsOpen = false; else Open(); };
         button.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Down) { Open(); e.Handled = true; } };
         list.ItemClick += (_, e) => { SelectedItem = e.ClickedItem; popup.IsOpen = false; button.Focus(FocusState.Programmatic); };
@@ -100,7 +119,14 @@ public sealed class DownwardSelector : UserControl
             subscribedWindow = null; parentScroll = null;
         };
     }
-    private double menuAnchorX, menuWindowWidth = double.PositiveInfinity;
+    private double menuAnchorX, menuAnchorY, menuWindowWidth = double.PositiveInfinity;
+    private void AlignMenu() => popup.HorizontalOffset = Math.Max(8, Math.Min(menuAnchorX, menuWindowWidth - Math.Max(menu.MinWidth, menu.ActualWidth) - 8));
+    private void CheckAnchor(object? sender, object e)
+    {
+        if (!popup.IsOpen || XamlRoot == null || OwnerWindow?.Content == null) return;
+        var current = button.TransformToVisual(OwnerWindow.Content).TransformPoint(new Point(0, button.ActualHeight));
+        if (Math.Abs(current.X - menuAnchorX) > .5 || Math.Abs(current.Y - menuAnchorY) > .5) popup.IsOpen = false;
+    }
     private void UpdateLabel() => label.Text = SelectedItem?.ToString() ?? "選択してください";
     private void WindowChanged(AppWindow sender, AppWindowChangedEventArgs args) => popup.IsOpen = false;
     private void ParentScrolled(object? sender, ScrollViewerViewChangedEventArgs args) => popup.IsOpen = false;
@@ -121,13 +147,13 @@ public sealed class DownwardSelector : UserControl
         if (available < 24) return;
         if (OwnerWindow.Content is Panel panel) { menu.Background = panel.Background; menu.RequestedTheme = panel.RequestedTheme; }
         popup.XamlRoot = XamlRoot;
-        popup.HorizontalOffset = anchor.X;
         popup.VerticalOffset = anchor.Y + 4;
         // As wide as the longest item (device names can be long), at least the button, within the window;
         // moved left when it would run past the window's right edge.
         double windowWidth = OwnerWindow.Content is FrameworkElement content ? content.ActualWidth : double.PositiveInfinity;
         menu.MinWidth = Math.Max(ActualWidth, 180); menu.MaxWidth = Math.Max(menu.MinWidth, windowWidth - 16);
-        menuAnchorX = anchor.X; menuWindowWidth = windowWidth;
+        menuAnchorX = anchor.X; menuAnchorY = anchor.Y; menuWindowWidth = windowWidth;
+        AlignMenu();
         list.MaxHeight = Math.Min(340, available - 10);
         list.ItemsSource = items; list.SelectedItem = SelectedItem;
         popup.IsOpen = true;

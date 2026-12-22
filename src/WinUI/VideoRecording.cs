@@ -20,10 +20,9 @@ internal sealed record CaptureChoice(CaptureTarget Target, bool SystemAudio, boo
 public sealed partial class MainWindow
 {
     [DllImport("user32.dll")] private static extern bool SetWindowDisplayAffinity(nint window, uint affinity);
-    private Recorder? videoRecorder;
+    private VideoWorker? videoRecorder;
     private bool videoPaused;
     private CaptureChoice? videoChoice;
-    private long lastPreviewFrame;
     private WriteableBitmap? livePreviewBitmap;
     private Func<Task<CaptureChoice?>>? captureChoiceForVerification;
     // Screenshots for the website use sample targets instead of the user's real screen and windows.
@@ -37,7 +36,7 @@ public sealed partial class MainWindow
     private TaskCompletionSource<CaptureChoice>? videoSwitchRequest;
     private Func<Task<CaptureChoice?>>? switchChoiceForVerification;
     /// <summary>One started recorder writing one file.</summary>
-    private sealed record VideoRun(Recorder Recorder, RecordingSourceBase Source, long Started, Task<string?> Completed, string Note, Stream Output);
+    private sealed record VideoRun(VideoWorker Recorder, RecordingSourceBase Source, long Started, Task<string?> Completed, string Note);
 
     private void SetVideoChecked(bool value)
     {
@@ -49,7 +48,7 @@ public sealed partial class MainWindow
         if (closing || !initialized) return;
         if (VideoRecording) { await StopAllAsync(); return; }
         SetVideoChecked(false);
-        if (dialogOpen || modelPreparationStop is not null || recordingStop is not null || exclusiveTask)
+        if (CaptureBusy || recordingStop is not null)
         {
             if (recordingStop is not null) Status("音声の録音を停止してから録画を始めてください。");
             return;
@@ -163,7 +162,19 @@ public sealed partial class MainWindow
         ? "録画機能に必要な Microsoft Visual C++ ランタイムを読み込めませんでした。最新版の Locaptio に更新するか、Microsoft の「Visual C++ 再頒布可能パッケージ (x64)」をインストールしてから、もう一度お試しください: https://aka.ms/vs/17/release/vc_redist.x64.exe（詳細: " + ex.Message + "）"
         : ex.Message;
 
-    private RecorderOptions VideoOptions(CaptureChoice choice, RecordingSourceBase source)
+    internal static RecordingSourceBase CreateVideoSource(CaptureChoice choice, RecorderApi? captureApi)
+    {
+        RecordingSourceBase source = choice.Target.IsDisplay
+            ? new DisplayRecordingSource(choice.Target.DeviceName) { IsCursorCaptureEnabled = choice.Cursor }
+            : new WindowRecordingSource(choice.Target.Window) { IsCursorCaptureEnabled = choice.Cursor, IsBorderRequired = false };
+        if (captureApi is RecorderApi api && source is DisplayRecordingSource display) display.RecorderApi = api;
+        // A region is in the display's pixels; the video frame takes its size.
+        if (choice.Target.IsDisplay && choice.Region is { } region) source.SourceRect = new ScreenRect(region.X, region.Y, region.Width, region.Height);
+        source.IsVideoFramePreviewEnabled = true; source.VideoFramePreviewSize = new ScreenSize(320, 0);
+        return source;
+    }
+
+    internal static RecorderOptions VideoOptions(CaptureChoice choice, RecordingSourceBase source, Action<string> warn)
     {
         var audio = new AudioOptions { IsAudioEnabled = choice.SystemAudio || choice.Microphone };
         try
@@ -173,7 +184,7 @@ public sealed partial class MainWindow
             if (choice.Microphone && Recorder.GetSystemAudioCaptureDevices().OfType<RecordableAudioCaptureDevice>().FirstOrDefault(d => d.IsDefaultDevice) is { } input)
                 audio.AudioSources.Add(new CaptureAudioSource(input.DeviceName) { IsAudioCaptureEnabled = true });
         }
-        catch (Exception ex) { Status("録画の音声デバイスを確認できません。映像のみ録画します: " + ex.Message); }
+        catch (Exception ex) { warn("録画の音声デバイスを確認できません。映像のみ録画します: " + ex.Message); }
         if (audio.AudioSources.Count == 0) audio.IsAudioEnabled = false;
         int quality = VideoQualityValue(choice.Quality);
         return new RecorderOptions
@@ -206,36 +217,19 @@ public sealed partial class MainWindow
         for (int attemptIndex = 0; attemptIndex < attempts.Count; attemptIndex++)
         {
             var attempt = attempts[attemptIndex];
-            // The library raises events on its own threads; continuing there and disposing the recorder deadlocks.
-            var started = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var completed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            RecordingSourceBase source = choice.Target.IsDisplay
-                ? new DisplayRecordingSource(choice.Target.DeviceName) { IsCursorCaptureEnabled = choice.Cursor }
-                : new WindowRecordingSource(choice.Target.Window) { IsCursorCaptureEnabled = choice.Cursor, IsBorderRequired = false };
-            if (attempt.Api is RecorderApi api && source is DisplayRecordingSource display) display.RecorderApi = api;
-            // A region is in the display's pixels; the video frame takes its size.
-            if (choice.Target.IsDisplay && choice.Region is { } region) source.SourceRect = new ScreenRect(region.X, region.Y, region.Width, region.Height);
-            source.IsVideoFramePreviewEnabled = true; source.VideoFramePreviewSize = new ScreenSize(320, 0);
-            source.OnFrameRecorded += (_, e) => PushPreview(e.BitmapData);
-            Recorder? recorder = null; bool running = false; Stream? output = null;
+            var source = CreateVideoSource(choice, attempt.Api);
+            VideoWorker? recorder = null; bool running = false;
             try
             {
                 if (attemptIndex < videoAttemptsToFailForVerification) throw new IOException("simulated encoder failure");
-                var options = VideoOptions(choice, source); options.VideoEncoderOptions.IsHardwareEncodingEnabled = options.VideoEncoderOptions.IsFixedFramerate = attempt.Hardware;
-                recorder = await Task.Run(() => Recorder.CreateRecorder(options), token);
-                recorder.OnStatusChanged += (_, e) => { if (e.Status == RecorderStatus.Recording) started.TrySetResult(Stopwatch.GetTimestamp()); };
-                recorder.OnRecordingComplete += (_, _) => completed.TrySetResult(null);
-                recorder.OnRecordingFailed += (_, e) => completed.TrySetResult(string.IsNullOrWhiteSpace(e.Error) ? "不明なエラー" : e.Error);
-                videoRecorder = recorder;
-                // The library writes into this stream, unbuffered: each fragment reaches Windows as soon as it is made,
-                // so a crash keeps everything recorded so far. Given a path, Media Foundation buffers the file itself and
-                // a crash in the first seconds (or a long quiet stretch, which encodes small) left an empty MP4.
-                output = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.Read, bufferSize: 0);
-                var starting = recorder; var stream = output; await Task.Run(() => starting.Record(stream), token);
-                var first = await Task.WhenAny(started.Task, completed.Task, Task.Delay(TimeSpan.FromSeconds(20), token));
-                if (first == started.Task) { running = true; videoSource = source; return new(recorder, source, await started.Task, completed.Task, attempt.Note, output); }
-                if (first != completed.Task) throw new TimeoutException("録画が20秒以内に始まりませんでした。対象のウィンドウが表示されているか確認してください。");
-                failures.Add(await completed.Task ?? "開始前に終了しました");
+                token.ThrowIfCancellationRequested();
+                recorder = videoRecorder = new VideoWorker(choice, path, attempt.Hardware, attempt.Api, PushPreview,
+                    message => DispatcherQueue.TryEnqueue(() => Status(message)));
+                var first = await Task.WhenAny(recorder.Started, recorder.Completed, Task.Delay(TimeSpan.FromSeconds(20), token));
+                token.ThrowIfCancellationRequested();
+                if (first == recorder.Started) { running = true; videoSource = source; return new(recorder, source, await recorder.Started, recorder.Completed, attempt.Note); }
+                if (first != recorder.Completed) throw new TimeoutException("録画が20秒以内に始まりませんでした。対象のウィンドウが表示されているか確認してください。");
+                failures.Add(await recorder.Completed ?? "開始前に終了しました");
             }
             catch (Exception ex) when (ex is not OperationCanceledException and not TimeoutException && !IsRecorderMissing(ex)) { failures.Add(ex.Message); }
             finally
@@ -244,8 +238,7 @@ public sealed partial class MainWindow
                 if (!running)
                 {
                     if (ReferenceEquals(videoRecorder, recorder)) videoRecorder = null;
-                    if (recorder is not null) { var failed = recorder; await Task.Run(() => failed.Dispose()); }
-                    output?.Dispose();
+                    if (recorder is not null) await recorder.StopAsync();
                     try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { }
                 }
             }
@@ -259,16 +252,11 @@ public sealed partial class MainWindow
         string? error;
         try
         {
-            if (run.Recorder.Status is RecorderStatus.Recording or RecorderStatus.Paused) await Task.Run(() => run.Recorder.Stop());
-            error = await run.Completed.WaitAsync(TimeSpan.FromMinutes(2));
+            error = await run.Recorder.StopAsync();
         }
         catch (Exception ex) { error = ex.Message; }
         if (ReferenceEquals(videoRecorder, run.Recorder)) videoRecorder = null;
         if (ReferenceEquals(videoSource, run.Source)) videoSource = null;
-        await Task.Run(() => run.Recorder.Dispose());
-        string? file = (run.Output as FileStream)?.Name;
-        run.Output.Dispose();
-        if (error is null && file is not null) await Task.Run(() => DropSeekIndex(file));
         return error;
     }
 
@@ -301,6 +289,10 @@ public sealed partial class MainWindow
                     recordingTranscript?.Resume(Stopwatch.GetTimestamp());
                 }
             }
+            await autosaveWrite;
+            sessionDirty = true;
+            WriteAutosave();
+            await SaveRecordingIndexAsync();
             ShowVideoRecordingLabel();
             Status("録画を開始しました：" + choice.Label + (choice.Transcribe ? "。文字起こしも同時に行います。" : "。") + run.Note);
             var stopped = Task.Delay(Timeout.Infinite, token).ContinueWith(_ => { }, TaskScheduler.Default);
@@ -348,18 +340,26 @@ public sealed partial class MainWindow
             videoSwitchRequest = null;
             // Until the file is saved (and joined to a continued recording), a new recording cannot start.
             RecordToggle.IsEnabled = VideoToggle.IsEnabled = false;
-            if (run is not null) await StopVideoRunAsync(run);
-            ExcludeFromCapture(false);
-            videoRecorder = null; videoSource = null; videoPaused = false; videoChoice = null;
-            recordingStop?.Dispose(); recordingStop = null;
-            VideoControls.Visibility = LivePreviewFrame.Visibility = Visibility.Collapsed; LivePreview.Source = null; livePreviewBitmap = null;
-            RecordingLabel.Text = "● 録音中"; RecordingLabel.Foreground = RecordingRed;
-            if (parts.Count > 0) await JoinRecordedPartsAsync(parts, path, choice.Framerate);
-            if (File.Exists(path) && new FileInfo(path).Length > 0) await FinishRecordingIndexAsync(path);
-            else Status("録画ファイルが作成されませんでした。");
-            ClearRecordingInProgress();
-            SetVideoChecked(false); RecordToggle.IsEnabled = VideoToggle.IsEnabled = true; RecordingIndicator.Visibility = Visibility.Collapsed;
-            StopButton.IsEnabled = captionStop is not null; StartButton.IsEnabled = !closing && captionStop is null;
+            finalizingRecording = true;
+            try
+            {
+                try { if (run is not null) await StopVideoRunAsync(run); }
+                finally
+                {
+                    videoRecorder = null; videoSource = null; videoPaused = false; videoChoice = null;
+                    recordingStop?.Dispose(); recordingStop = null;
+                    VideoControls.Visibility = LivePreviewFrame.Visibility = Visibility.Collapsed;
+                    LivePreview.Source = null; livePreviewBitmap = null;
+                    RecordingLabel.Text = "● 録音中"; RecordingLabel.Foreground = RecordingRed;
+                    ExcludeFromCapture(false);
+                }
+                if (parts.Count > 0) await JoinRecordedPartsAsync(parts, path, choice.Framerate);
+                if (File.Exists(path) && new FileInfo(path).Length > 0) await FinishRecordingIndexAsync(path);
+                else Status("録画ファイルが作成されませんでした。");
+                ClearRecordingInProgress();
+            }
+            catch (Exception ex) { Status("録画の保存処理を完了できませんでした：" + ex.Message); ShowStatusDetails(pin: true); }
+            finally { ResetCaptureControls(); }
         }
     }
 
@@ -470,7 +470,7 @@ public sealed partial class MainWindow
             {
                 var region = next.Region ?? new CaptureRegion(0, 0, next.Target.Width & ~1, next.Target.Height & ~1);
                 display.SourceRect = new ScreenRect(region.X, region.Y, region.Width, region.Height);
-                recorder.GetDynamicOptionsBuilder().SetUpdatedRecordingSource(display).Apply();
+                recorder.SetRegion(region);
                 ShowVideoTarget(next);
                 Status("録画する範囲を切り替えました：" + next.Label + "。動画の大きさは録画開始時のままで、範囲を合わせて表示します。");
                 return;
@@ -480,16 +480,8 @@ public sealed partial class MainWindow
         videoSwitchRequest?.TrySetResult(next);
     }
 
-    /// <summary>Copies a preview frame from the recorder's thread and shows at most four per second.</summary>
-    private void PushPreview(FrameBitmapData frame)
+    private void PushPreview(byte[] pixels, int width, int height)
     {
-        long now = Stopwatch.GetTimestamp();
-        if (frame.Width <= 0 || frame.Height <= 0 || Stopwatch.GetElapsedTime(Interlocked.Read(ref lastPreviewFrame), now).TotalMilliseconds < 250) return;
-        Interlocked.Exchange(ref lastPreviewFrame, now);
-        int width = frame.Width, height = frame.Height, stride = frame.Stride;
-        var pixels = new byte[width * height * 4];
-        for (int row = 0; row < height; row++) Marshal.Copy(frame.Data + row * stride, pixels, row * width * 4, width * 4);
-        for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
         DispatcherQueue.TryEnqueue(() =>
         {
             if (closing || !VideoRecording) return;

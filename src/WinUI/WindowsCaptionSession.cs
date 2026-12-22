@@ -7,7 +7,7 @@ using Locaptio.Core;
 using Locaptio.Core.AI;
 
 namespace Locaptio.WinUI;
-internal sealed class WindowsCaptionSession(string directory, bool japanese, string root, string device, bool cpu, string llmPath = "", string glossary = "", Func<bool>? autoRecovery = null, Func<bool>? readSystemAudio = null, bool verifyBlockedBridge = false, bool correctTranscript = false, bool autoSwitchLanguage = false, Func<int>? restartSeconds = null, bool includeMicrophone = false, string correctionGlossary = "", TranslationRoute? route = null, string? language = null) : IDisposable
+internal sealed class WindowsCaptionSession(string directory, bool japanese, string root, string device, bool cpu, string llmPath = "", string glossary = "", Func<bool>? autoRecovery = null, Func<bool>? readSystemAudio = null, bool verifyBlockedBridge = false, bool correctTranscript = false, bool autoSwitchLanguage = false, Func<int>? restartSeconds = null, bool includeMicrophone = false, string correctionGlossary = "", TranslationRoute? route = null, string? language = null, bool microphoneOnly = false) : IDisposable
 {
     private Process? worker;
     /// <summary>What is translated: the given route, or English → Japanese for English captions.</summary>
@@ -117,14 +117,14 @@ internal sealed class WindowsCaptionSession(string directory, bool japanese, str
                 // Windows is deliberately launched outside this disposable bridge's
                 // process tree. Stop/exit only terminates the bridge.
                 var start = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false) };
-                start.ArgumentList.Add("--microphone"); start.ArgumentList.Add(includeMicrophone ? "on" : "off");
+                start.ArgumentList.Add("--microphone"); start.ArgumentList.Add(microphoneOnly ? "only" : includeMicrophone ? "on" : "off");
                 if (blockFirstBridge) { start.ArgumentList.Add("--verify-blocked-pipe"); blockFirstBridge = false; }
                 if (synchronizeLanguage) { start.ArgumentList.Add("--language"); start.ArgumentList.Add(CaptionModes.WindowsLanguage(speechLanguage)); synchronizeLanguage = false; }
                 worker = Process.Start(start) ?? throw new InvalidOperationException("Windows連携を開始できませんでした。");
                 workerReady.TrySetResult();
                 worker.ErrorDataReceived += (_, _) => { }; worker.BeginErrorReadLine();
                 using var reading = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
-                using var registration = linked.Token.Register(KillWorker);
+                using var registration = microphoneOnly ? default : linked.Token.Register(KillWorker);
                 var pending = worker.StandardOutput.ReadLineAsync(reading.Token).AsTask();
                 var heartbeat = Task.Delay(1000, linked.Token);
                 try
@@ -184,6 +184,18 @@ internal sealed class WindowsCaptionSession(string directory, bool japanese, str
                 }
                 finally
                 {
+                    // マイク専用では標準入力の終了で元の音声ソースを復元してから閉じる。
+                    if (microphoneOnly)
+                    {
+                        try
+                        {
+                            worker.StandardInput.Close();
+                            await worker.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(12));
+                            if (worker.ExitCode != 0) Status?.Invoke("Windows字幕のオーディオ ソースを確認してください。");
+                        }
+                        catch (Exception ex) when (ex is TimeoutException or IOException or InvalidOperationException)
+                        { Status?.Invoke("Windows字幕のオーディオ ソースを復元できませんでした。"); }
+                    }
                     KillWorker(); reading.Cancel();
                     try { await pending; } catch (Exception) { /* Observe the canceled/closed pipe. */ }
                     worker.Dispose(); worker = null;

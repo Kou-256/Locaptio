@@ -5,6 +5,7 @@ using Locaptio.Core;
 using Locaptio.Core.Audio;
 using NAudio.Wave;
 
+if (args.Contains("--assist-questions")) { AssistQuestionChecks.Run(); return; }
 if (args.Contains("--setup-encoding")) { await SetupEncodingChecks.RunAsync(); return; }
 if (args.Contains("--caption-microphone")) { CaptionMicrophoneChecks.Run(); return; }
 if (args.Contains("--file-import")) { await FileImportChecks.RunAsync(args.Contains("--real-models")); return; }

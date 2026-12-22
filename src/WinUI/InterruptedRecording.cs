@@ -35,31 +35,37 @@ public sealed partial class MainWindow
             .Where(file => !int.TryParse(Path.GetFileNameWithoutExtension(file)["recording-".Length..], out int id) || !running.Contains(id))
             .OrderByDescending(File.GetLastWriteTimeUtc).ToList();
         if (markers.Count == 0) return;
-        var paths = new List<string>();
+        var found = new List<(string Marker, string? Path)>();
         foreach (string marker in markers)
         {
-            try { string path = File.ReadAllText(marker).Trim(); if (path.Length > 0 && !string.Equals(path, sessionRecording, StringComparison.OrdinalIgnoreCase)) paths.Add(path); }
+            try { string path = File.ReadAllText(marker).Trim(); found.Add((marker, path.Length > 0 && !string.Equals(path, sessionRecording, StringComparison.OrdinalIgnoreCase) ? path : null)); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
-        _ = RecoverInterruptedRecordingsAsync(paths, markers);
+        _ = RecoverInterruptedRecordingsAsync(found);
     }
 
-    private async Task RecoverInterruptedRecordingsAsync(List<string> paths, List<string> markers)
+    private async Task RecoverInterruptedRecordingsAsync(List<(string Marker, string? Path)> found)
     {
         var recovered = new List<string>(); var empty = new List<string>();
         await Task.Run(() =>
         {
-            foreach (string path in paths)
+            foreach (var (marker, path) in found)
             {
-                // A recording whose target was switched is in numbered parts until it stops.
-                var files = new[] { path }.Concat(Enumerable.Range(1, 50).Select(n => VideoPartPath(path, n)).TakeWhile(File.Exists)).Where(File.Exists).ToList();
-                foreach (string file in files.Count > 0 ? files : [path])
-                {
-                    if (SessionAutosave.RecoverRecording(file) is { } usable) recovered.Add(usable);
-                    else if (RemoveEmptyRecording(file)) empty.Add(file);
-                }
+                if (path is not null)
+                    try
+                    {
+                        // A recording whose target was switched is in numbered parts until it stops.
+                        var files = new[] { path }.Concat(Enumerable.Range(1, 50).Select(n => VideoPartPath(path, n)).TakeWhile(File.Exists)).Where(File.Exists).ToList();
+                        foreach (string file in files.Count > 0 ? files : [path])
+                        {
+                            if (SessionAutosave.RecoverRecording(file) is { } usable) recovered.Add(usable);
+                            else if (RemoveEmptyRecording(file)) empty.Add(file);
+                        }
+                    }
+                    // The video worker outlives the window and may still be finishing the file: try again at the next start.
+                    catch (TimeoutException) { continue; }
+                try { File.Delete(marker); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
-            foreach (string marker in markers) try { File.Delete(marker); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         });
         if (closing || recovered.Count + empty.Count == 0) return;
         if (recovered.Count > 0)

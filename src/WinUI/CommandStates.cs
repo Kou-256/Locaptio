@@ -9,6 +9,21 @@ namespace Locaptio.WinUI;
 public sealed partial class MainWindow
 {
     private bool exclusiveTask;
+    private bool finalizingRecording;
+    private bool CaptureBusy => closing || dialogOpen || stoppingAll || finalizingRecording ||
+        exclusiveTask || modelPreparationStop != null || inputChanging || modeChanging;
+
+    private void ResetCaptureControls()
+    {
+        finalizingRecording = false;
+        SetRecordingChecked(false);
+        SetVideoChecked(false);
+        RecordToggleText.Text = "新規録音";
+        RecordingIndicator.Visibility = Visibility.Collapsed;
+        StopButton.IsEnabled = captionStop != null;
+        StartButton.IsEnabled = !closing && captionStop == null && !stoppingAll;
+        UpdateCommandStates();
+    }
     private readonly DispatcherTimer commandTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private int playbackCaptionIndex = -2;
 
@@ -32,7 +47,7 @@ public sealed partial class MainWindow
     private void UpdateCommandStates()
     {
         if (closing) return;
-        bool busy = exclusiveTask || dialogOpen || stoppingAll || modelPreparationStop is not null;
+        bool busy = finalizingRecording || exclusiveTask || dialogOpen || stoppingAll || modelPreparationStop is not null;
         bool text = history.Count > 0, recording = recordingStop is not null, live = captionStop is not null && !exclusiveTask;
         bool review = reviewingRecording && playbackDocument is not null && !recording && !live && File.Exists(playbackPath);
         void Set(bool enabled, params object[] items)
@@ -51,10 +66,11 @@ public sealed partial class MainWindow
         Set(!busy && review, RetranscribeButton, RetranscribeMenuItem, SyncButton, SyncMenuItem, VersionsButton, VersionsMenuItem);
         Set(!busy, LibraryButton, ImportButton, MoreButton);
         Set(!busy && (recording || playbackDocument is not null), SearchButton);
+        Set(!busy && !live && !recording && !inputChanging && !modeChanging && settingsWindow == null, WindowsEngineMenu);
         Set(!exclusiveTask, CaptionButton);
         // Audio and video recording exclude each other; each button stops its own recording.
-        Set(!busy && (recordingStop is null || VideoRecording), VideoToggle);
-        if (VideoRecording) Set(false, RecordToggle);
+        Set(!CaptureBusy && (!recording || VideoRecording), VideoToggle);
+        Set(!CaptureBusy && !VideoRecording, RecordToggle);
         bool video = review && PlaybackClock.IsVideo(playbackPath);
         var burn = video ? Visibility.Visible : Visibility.Collapsed;
         // The custom toolbar panel lays out again only when told; otherwise a newly shown button gets no space.

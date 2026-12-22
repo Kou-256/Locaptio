@@ -88,7 +88,17 @@ public sealed partial class MainWindow : Window
         if (Environment.GetCommandLineArgs().Contains("--verify-correction")) settings.CorrectTranscriptWithAi = true;
         if (Environment.GetCommandLineArgs().Contains("--verify-npu")) { settings.InferenceDevice = "npu"; settings.CpuOnly = false; }
         if (Environment.GetCommandLineArgs().Contains("--verify-cuda")) { settings.InferenceDevice = "cuda"; settings.CpuOnly = false; settings.CaptionMode = "translate"; settings.UseLocalLlm = false; }
-        InitializeComponent(); CaptionList.ItemsSource = history; InitializeTranscriptSelection(); InitializeInlineEditing(); InitializeLiveSummary(); InitializeRecordingPlayback(); InitializeStatusDetails(); InitializeTranscriptTools(); InitializeCommandStates(); followTimer.Tick += FollowHistory; hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        InitializeComponent();
+        Root.SizeChanged += (_, _) => { if (AssistPane.Visibility == Visibility.Visible) ArrangeSupportPanes(); };
+        AssistWorkspace.SizeChanged += (_, _) => ApplyAssistSplit();
+        CaptionList.SizeChanged += (_, _) =>
+        {
+            if (AssistPane.Visibility == Visibility.Visible && followLatest && history.Count > 0)
+            { followPasses = 3; followTimer.Start(); }
+        };
+        if (Environment.GetCommandLineArgs().Contains("--verify-live-assist"))
+            Root.Loaded += (_, e) => AssistClick(this, e);
+        CaptionList.ItemsSource = history; InitializeTranscriptSelection(); InitializeInlineEditing(); InitializeLiveSummary(); InitializeRecordingPlayback(); InitializeStatusDetails(); InitializeTranscriptTools(); InitializeCommandStates(); followTimer.Tick += FollowHistory; hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Locaptio.ico"));
         ExtendsContentIntoTitleBar = false; SystemBackdrop = new TransparentWindowBackdrop(retainSurface: true);
         var presenter = (OverlappedPresenter)AppWindow.Presenter;
@@ -125,7 +135,7 @@ public sealed partial class MainWindow : Window
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-appearance-stress")) await VerifyAppearanceStressAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-caption-behavior")) await VerifyCaptionBehaviorAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-windows-translation")) await VerifyWindowsTranslationAsync(); };
-        Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-windows-live")) await VerifyWindowsLiveAsync(); };
+        Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Any(a => a is "--verify-windows-live" or "--verify-windows-start")) await VerifyWindowsLiveAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-caption-style")) await VerifyCaptionStyleAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-opacity")) await VerifyOpacityAsync(); };
         Root.Loaded += async (_, _) => { if (Environment.GetCommandLineArgs().Contains("--verify-mixed")) await VerifyMixedInputAsync(); };
@@ -157,7 +167,7 @@ public sealed partial class MainWindow : Window
     private async Task ShutdownAsync()
     {
         if (closing) return;
-        closing = true; ClosePlayback(); updateStop.Cancel(); timer.Stop(); toolLlm?.Dispose(); toolLlm = null; followTimer.Stop(); autosaveTimer.Stop(); captionWindow?.Close(); modelHelpWindow?.Close(); settingsWindow?.Close();
+        closing = true; CloseAssistEditors(); assistPopup?.Close(); stopAssist?.Invoke(); ClosePlayback(); updateStop.Cancel(); timer.Stop(); toolLlm?.Dispose(); toolLlm = null; followTimer.Stop(); autosaveTimer.Stop(); captionWindow?.Close(); modelHelpWindow?.Close(); settingsWindow?.Close();
         AppWindow.Hide();
         await Task.Yield(); // Complete the native Closing callback before destroying the window.
         try
@@ -196,7 +206,7 @@ public sealed partial class MainWindow : Window
         return IsRuntime(previous) ? previous : "";
     }
     private static bool IsRuntime(string path) => !string.IsNullOrEmpty(path) && File.Exists(Path.Combine(path, "inference", "worker.py"));
-    private string WindowsBackendDescription(TranslationRoute? route) => "Windowsライブキャプション連携（Windows側の認識結果）" + (route is { } r ? " · " + (r.BuiltIn ? "FuguMT速報翻訳" + (settings.UseLocalLlm ? " → Qwen文脈翻訳: ON" : " · 文脈LLM翻訳: OFF") : $"翻訳: {TranslationPacks.Name(r.Source)}→{TranslationPacks.Name(r.Target)}") : "") + (settings.CorrectTranscriptWithAi ? " · 文章AI補正: ON" : " · 文章AI補正: OFF");
+    private string WindowsBackendDescription(TranslationRoute? route) => "Windowsライブキャプション連携（Windows側の認識結果）" + (assistInput == AssistInput.Separate ? " · PCとマイクを分離" : "") + (route is { } r ? " · " + (r.BuiltIn ? "FuguMT速報翻訳" + (settings.UseLocalLlm ? " → Qwen文脈翻訳: ON" : " · 文脈LLM翻訳: OFF") : $"翻訳: {TranslationPacks.Name(r.Source)}→{TranslationPacks.Name(r.Target)}") : "") + (settings.CorrectTranscriptWithAi ? " · 文章AI補正: ON" : " · 文章AI補正: OFF");
     private void Status(string text) => DispatcherQueue.TryEnqueue(() => { CrashReport.Note(text); if (!closing) { if (text.StartsWith("Windowsライブキャプション接続済み")) windowsBridgeConnected = true; StatusText.Text = text; if (text.StartsWith("AI確認済み") || text.StartsWith("AI文脈補正を反映")) correctionChecked = true; } });
     private void WindowsConnectionChanged(bool connected, string message)
     {
@@ -210,7 +220,12 @@ public sealed partial class MainWindow : Window
         if (presenter.State == OverlappedPresenterState.Minimized) presenter.Restore();
         Activate();
     }
-    private async void StartClick(object sender, RoutedEventArgs e) => await StartAsync();
+    private async void StartClick(object sender, RoutedEventArgs e)
+    {
+        if (AssistPane.Visibility == Visibility.Visible && assistWorker == null)
+            resumeAssist?.Invoke();
+        await StartAsync();
+    }
     private void AiCorrectionChanged(object sender, RoutedEventArgs e)
     {
         SetAiCorrectionEnabled(AiCorrectionToggle.IsChecked == true);
@@ -251,20 +266,27 @@ public sealed partial class MainWindow : Window
     }
     private async Task RunCaptionsAsync(CancellationToken token)
     {
+        BeginAssistAudio();
+        using var micStop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        Task micTask = Task.CompletedTask;
+        resetAssist?.Invoke();
         long sessionIdOffset = historyIds.LastOrDefault();
         try
         {
             if (captionsForVerification is not null) { await captionsForVerification(token, sessionIdOffset); return; }
             bool japanese = SpeechJapanese; var route = Route is { } chosen ? TranslationPacks.Route(chosen.Source, chosen.Target, root) : null;
             if (MissingTranslationPack(root) is { } missing) { StatusText.Text = missing; ShowStatusDetails(pin: true); return; }
+            bool separate = assistInput == AssistInput.Separate;
+            bool mixed = assistInput == AssistInput.Mixed;
+            if (separate) micTask = RunOwnSpeechAsync(micStop.Token);
             SpeakerStatusText.Visibility = settings.SpeakerDiarization ? Visibility.Visible : Visibility.Collapsed;
             if (settings.SpeakerDiarization) StartSpeakerRecognition(token);
-            if (UseWindowsCaptionEngine)
+            if (UseWindowsCaptionEngine && !separate)
             {
                 WindowsMicrophoneNotice.IsOpen = false;
                 prepared?.Dispose(); prepared = null; preparedKey = ""; speech = translation = accurateSpeech = null; llm = null;
                 windowsBridgeConnected = false;
-                using var live = new WindowsCaptionSession(AppContext.BaseDirectory, japanese, root, settings.InferenceDevice, settings.CpuOnly, LlmModelFile, Terms.TranslationGlossary(settings.TranslationGlossary), () => settings.AutoRestartWindowsCaptions, readSystemAudio: settings.AudioInputKind == "mixed" ? () => WindowsCaptionRecovery.ReadSystemAudio() || ReadDefaultMicrophoneLevel() : null, correctTranscript: settings.CorrectTranscriptWithAi, autoSwitchLanguage: settings.AutoSwitchWindowsCaptionLanguage, restartSeconds: () => settings.WindowsCaptionRestartSeconds, includeMicrophone: settings.AudioInputKind == "mixed", correctionGlossary: Terms.CorrectionHint(), route: route, language: SpeechLanguage);
+                using var live = new WindowsCaptionSession(AppContext.BaseDirectory, japanese, root, settings.InferenceDevice, settings.CpuOnly, LlmModelFile, Terms.TranslationGlossary(settings.TranslationGlossary), () => settings.AutoRestartWindowsCaptions, readSystemAudio: mixed ? () => WindowsCaptionRecovery.ReadSystemAudio() || ReadDefaultMicrophoneLevel() : null, correctTranscript: settings.CorrectTranscriptWithAi, autoSwitchLanguage: settings.AutoSwitchWindowsCaptionLanguage, restartSeconds: () => settings.WindowsCaptionRestartSeconds, includeMicrophone: mixed, correctionGlossary: Terms.CorrectionHint(), route: route, language: SpeechLanguage);
                 windowsSession = live;
                 live.OperationChanged += active => DispatcherQueue.TryEnqueue(() =>
                 {
@@ -300,7 +322,7 @@ public sealed partial class MainWindow : Window
             if (llm is not null) llm.CorrectionGlossary = Terms.CorrectionHint();
             ReadyLocalLlm? readyLlm = llm is not null && llmReady is not null ? new(llm, llmReady) : null;
             Status(settings.CorrectTranscriptWithAi ? "文脈AI補正はONです。準備後、確定した発話を補正します。" : "文脈AI補正はOFFです。設定でONにできます。");
-            pipeline = new(speech, translation, route is null, route is { BuiltIn: true } && settings.UseLocalLlm ? readyLlm : null, SelectedAudio(), settings.FastTranscription, settings.CorrectTranscriptWithAi ? readyLlm : null, accurateSpeech is null ? null : new ReadySpeechBackend(accurateSpeech, session.AccuracyReady), translationGlossary: Terms.TranslationGlossary(settings.TranslationGlossary), sourceLanguage: SpeechLanguage); pipeline.Status += Status; pipeline.Caption += update => DispatcherQueue.TryEnqueue(() => { if (!token.IsCancellationRequested) UpdateCaption(update with { Id = update.Id + sessionIdOffset }); });
+            pipeline = new(speech, translation, route is null, route is { BuiltIn: true } && settings.UseLocalLlm ? readyLlm : null, separate ? new AudioInputSelection() : SelectedAudio(), settings.FastTranscription, settings.CorrectTranscriptWithAi ? readyLlm : null, accurateSpeech is null ? null : new ReadySpeechBackend(accurateSpeech, session.AccuracyReady), translationGlossary: Terms.TranslationGlossary(settings.TranslationGlossary), sourceLanguage: SpeechLanguage); pipeline.Status += Status; pipeline.Caption += update => DispatcherQueue.TryEnqueue(() => { if (!token.IsCancellationRequested) UpdateCaption(update with { Id = update.Id + sessionIdOffset }); });
             if (speakerSession is { } speaker) { pipeline.AudioFrameCaptured += speaker.Submit; speakerPipeline = pipeline; }
             StatusText.Text = (japanese ? "日本語" : "英語") + "音声を待っています…" + (route is { } shown ? $"（{TranslationPacks.Name(shown.Target)}に翻訳）" : ""); await Task.Run(() => pipeline.RunAsync(token), token);
         }
@@ -315,6 +337,9 @@ public sealed partial class MainWindow : Window
                 PreparationPanel.Visibility = Visibility.Collapsed;
                 SetTextIfChanged(PreparationText, "モデル準備を中止しました。");
             }
+            await micStop.CancelAsync();
+            await micTask;
+            if (assistInput is AssistInput.Separate or AssistInput.Microphone) OwnStatus.Text = "停止中";
             await StopSpeakerRecognitionAsync();
             transcriptClock.Stop();
             windowsSession = null; WindowsOperationText.Visibility = Visibility.Collapsed;
@@ -323,7 +348,7 @@ public sealed partial class MainWindow : Window
             WindowsCaptionWarning.IsOpen = false; windowsBridgeConnected = false;
             speech = null; accurateSpeech = null; translation = null; pipeline = null; llm = null; llmReady = null;
             captionWindow?.Update([]);
-            captionStop?.Dispose(); captionStop = null; StartButton.IsEnabled = true; StopButton.IsEnabled = recordingStop is not null;
+            captionStop?.Dispose(); captionStop = null; ArrangeSupportPanes(); StartButton.IsEnabled = true; StopButton.IsEnabled = recordingStop is not null;
             SyncLiveSummaryPane();
         }
     }
@@ -403,7 +428,7 @@ public sealed partial class MainWindow : Window
             }
             StatusText.Text = "停止しました。録音・Windowsライブキャプション・字幕を閉じました。";
         }
-        finally { stoppingAll = false; StopButton.IsEnabled = false; StartButton.IsEnabled = !closing; }
+        finally { stoppingAll = false; StopButton.IsEnabled = false; StartButton.IsEnabled = !closing; UpdateCommandStates(); }
     }
     private async Task StopAsync()
     {
@@ -419,7 +444,7 @@ public sealed partial class MainWindow : Window
         ? stopWindowsCaptionsForVerification()
         : Environment.GetCommandLineArgs().Any(a => a.StartsWith("--verify")) ? Task.CompletedTask
         : WindowsCaptionWindow.CloseCurrentAsync(CancellationToken.None);
-    private void UpdateCaption(CaptionUpdate update)
+    private void UpdateCaption(CaptionUpdate update, bool speakerRefresh = false)
     {
         if (update.Started < clearedAt || captionStop?.IsCancellationRequested != false || closing) return;
         // Remember the recognizer's own wording, then apply the user's registered spellings.
@@ -440,6 +465,7 @@ public sealed partial class MainWindow : Window
         }
         transcript.Update(update); SaveButton.IsEnabled = transcript.Count > 0 && !saving; sessionDirty = true;
         if (captions.TryGetValue(update.Id, out var old) && update.Revision < old.Revision) return;
+        if (!speakerRefresh) RouteAssistCaption(update);
         UpdateHistory(update);
         if (string.IsNullOrWhiteSpace(update.English)) captions.Remove(update.Id); else captions[update.Id] = update;
         while (captions.Count > settings.CaptionRows) captions.Remove(captions.Keys.First()); sttMs = update.SttMs;
@@ -475,7 +501,7 @@ public sealed partial class MainWindow : Window
         {
             var match = speakerSession.Timeline.Find(row.Caption);
             if (match.Observed && match.Id != row.Caption.SpeakerId)
-                UpdateCaption(row.Caption with { SpeakerId = match.Id, SpeakerConfidence = match.Confidence });
+                UpdateCaption(row.Caption with { SpeakerId = match.Id, SpeakerConfidence = match.Confidence }, speakerRefresh: true);
         }
     }
     private static T? Descendant<T>(DependencyObject parent) where T : DependencyObject
@@ -661,6 +687,8 @@ public sealed partial class MainWindow : Window
     {
         transcriptClock.Reset(captionStop is { IsCancellationRequested: false });
         textSelection = null; releasedSelectionText = ""; draggingText = false; selectionScrollTimer.Stop();
+        resetAssist?.Invoke();
+        ownLines.Clear(); SaveOwn.IsEnabled = false; OwnText.Text = lastPlayback = "";
         clearedAt = Stopwatch.GetTimestamp(); captions.Clear(); transcript.Clear(); selectedRowUpdates.Clear(); ClearTranscriptTools();
         followTimer.Stop(); followPasses = 0; history.Clear(); historyIds.Clear(); followLatest = true; ResumeHistoryButton.Visibility = Visibility.Collapsed;
         RenderCaptions(); SaveButton.IsEnabled = false;
@@ -675,7 +703,7 @@ public sealed partial class MainWindow : Window
         captionWindow.Closed += (_, _) => { captionWindow = null; if (!closing) { CaptionButtonText.Text = "字幕"; RenderCaptions(); ((OverlappedPresenter)AppWindow.Presenter).Restore(); Activate(); } };
         CaptionButtonText.Text = "字幕を閉じる"; captionWindow.Activate(); playbackCaptionIndex = -2; RenderCaptions(); captionWindow.HideIfIdle();
         if (replay) { Status("録音の再生位置に合わせて字幕を表示します。「再生」を押すか、文章をクリックしてください。"); return; }
-        ((OverlappedPresenter)AppWindow.Presenter).Minimize();
+        if (AssistPane.Visibility != Visibility.Visible) ((OverlappedPresenter)AppWindow.Presenter).Minimize();
         if (captionStop is null && !Environment.GetCommandLineArgs().Any(a => a.StartsWith("--verify"))) _ = StartAsync();
     }
     private async void SaveClick(object sender, RoutedEventArgs e)
@@ -770,7 +798,7 @@ public sealed partial class MainWindow : Window
     {
         if (updatingRecordToggle || closing || !initialized) return;
         if (RecordToggle.IsChecked != true) { await StopAllAsync(); return; }
-        if (dialogOpen || modelPreparationStop is not null) { SetRecordingChecked(recordingStop is not null); return; }
+        if (CaptureBusy || VideoRecording) { SetRecordingChecked(recordingStop != null && !VideoRecording); return; }
         dialogOpen = true;
         RecordToggle.IsEnabled = false; StartButton.IsEnabled = false; ModeSelector.IsEnabled = false; AudioSelector.IsEnabled = false;
         try
@@ -842,12 +870,28 @@ public sealed partial class MainWindow : Window
         return microphone.AudioMeterInformation.MasterPeakValue >= .004f;
     }
     private AudioInputSelection SelectedAudio() => new(settings.AudioInputKind, settings.AudioDeviceId, settings.AudioProcessId, settings.AudioProcessStarted);
+    private void WindowsEngineClick(object sender, RoutedEventArgs e)
+    {
+        // 録音や文字起こしの途中で入力経路を切り替えない。
+        if (captionStop != null || recordingStop != null || inputChanging || modeChanging || settingsWindow != null)
+        {
+            WindowsEngineMenu.IsChecked = settings.SpeechEngine == "windows-live";
+            return;
+        }
+        settings.SpeechEngine = WindowsEngineMenu.IsChecked ? "windows-live" : "whisper";
+        RefreshAudioInputs();
+        ApplySettings();
+        settings.Save();
+        Status(WindowsEngineMenu.IsChecked ? "Windows ライブキャプション連携を選択しました" : "Whisper を選択しました");
+    }
+
     private void RefreshAudioInputs()
     {
         refreshingAudio = true;
         try
         {
             bool windows = settings.SpeechEngine == "windows-live";
+            WindowsEngineMenu.IsChecked = windows;
             if (windows)
             {
                 var normalized = WindowsCaptionInputPolicy.Normalize(SelectedAudio());
@@ -872,10 +916,12 @@ public sealed partial class MainWindow : Window
         string recordingFolder = Path.GetDirectoryName(recordingPath) ?? settings.RecordingSaveDirectory;
         try
         {
-            if (windowsSession is { } existing && settings.SpeechEngine == "windows-live" && WindowsCaptionInputPolicy.Supported(choice.Selection))
+            if (windowsSession is { } existing && assistInput != AssistInput.Separate && AssistPane.Visibility != Visibility.Visible && settings.SpeechEngine == "windows-live" && WindowsCaptionInputPolicy.Supported(choice.Selection))
             {
                 int? originalBridge = existing.BridgeProcessId; int languageChecks = existing.LanguageChecks;
                 if (recording) await StopRecordingAsync();
+                assistInput = choice.Selection.Kind == "mixed" ? AssistInput.Mixed : AssistInput.Playback;
+                lastPlayback = "";
                 await existing.SetMicrophoneAsync(choice.Selection.Kind == "mixed");
                 settings.AudioInputKind = choice.Selection.Kind; settings.AudioDeviceId = "";
                 settings.AudioProcessId = 0; settings.AudioProcessStarted = 0; settings.Save();
@@ -914,15 +960,29 @@ public sealed partial class MainWindow : Window
         MarkRecordingInProgress(path);
         try { await Task.Run(() => recorder.RunAsync(path, token)); StatusText.Text = "録音を保存しました: " + path; }
         catch (Exception ex) { StatusText.Text = "録音に失敗しました: " + ex.Message; ShowStatusDetails(pin: true); }
-        finally { RecordToggle.IsEnabled = VideoToggle.IsEnabled = false; recordingStop?.Dispose(); recordingStop = null; SyncLiveSummaryPane(); await FinishRecordingIndexAsync(path); ClearRecordingInProgress(); SetRecordingChecked(false); RecordToggleText.Text = "新規録音"; RecordToggle.IsEnabled = VideoToggle.IsEnabled = !closing; RecordingIndicator.Visibility = Visibility.Collapsed; StopButton.IsEnabled = captionStop is not null; StartButton.IsEnabled = !closing && captionStop is null; }
+        finally
+        {
+            finalizingRecording = true;
+            RecordToggle.IsEnabled = VideoToggle.IsEnabled = false;
+            recordingStop?.Dispose(); recordingStop = null;
+            try { SyncLiveSummaryPane(); await FinishRecordingIndexAsync(path); }
+            catch (Exception ex) { Status("録音の保存処理を完了できませんでした：" + ex.Message); ShowStatusDetails(pin: true); }
+            finally { ClearRecordingInProgress(); ResetCaptureControls(); }
+        }
     }
     private async Task StopRecordingAsync()
     {
-        RecordToggle.IsEnabled = false;
         var stop = recordingStop; var task = recordingTask;
-        if (stop is not null) await stop.CancelAsync();
-        if (task is not null) await task;
-        RecordToggle.IsEnabled = true;
+        try
+        {
+            if (stop is not null) await stop.CancelAsync();
+            if (task is not null) await task;
+        }
+        finally
+        {
+            if (recordingTask == task) recordingTask = null;
+            UpdateCommandStates();
+        }
     }
     private void UpdateDiagnostics()
     {
@@ -935,11 +995,12 @@ public sealed partial class MainWindow : Window
             if (accurateSpeech is not null) backend += " · 高精度更新: " + accurateSpeech.Model + " / " + accurateSpeech.Backend;
             backend += settings.CorrectTranscriptWithAi ? " · AI補正: ON" : " · AI補正: OFF";
             if (llm is not null) backend += " · ローカルAI: " + (llmReady?.IsFaulted == true ? "準備失敗" : llm.Backend);
-            if (settings.AudioInputKind == "mixed") backend += " · PC＋マイク同時入力（Whisper）";
+            if (assistInput == AssistInput.Separate) backend += " · PCとマイクを分離";
+            else if (settings.AudioInputKind == "mixed") backend += " · PC＋マイク同時入力（Whisper）";
             SetTextIfChanged(BackendText, backend);
         }
         if (!settings.Diagnostics) return;
-        if (UseWindowsCaptionEngine) { SetTextIfChanged(MetricsText, "認識はWindows側で実行・連携間隔100ms（音声認識自体の遅延は測定不可）"); return; }
+        if (UseWindowsCaptionEngine && assistInput != AssistInput.Separate) { SetTextIfChanged(MetricsText, "認識はWindows側で実行・連携間隔100ms（音声認識自体の遅延は測定不可）"); return; }
         SetTextIfChanged(MetricsText, $"Audio: {pipeline?.BufferedAudioMs ?? 0}ms · dropped: {pipeline?.DroppedAudio ?? 0} · STT: {sttMs:F0}ms · Translate: {translationMs:F0}ms · 速報の遅延（最新音声から）: {totalMs:F0}ms\nEP: {translation?.AvailableProviders ?? "—"}");
     }
     private static void SetTextIfChanged(TextBlock block, string value) { if (block.Text != value) block.Text = value; }
@@ -1140,7 +1201,7 @@ public sealed partial class MainWindow : Window
             Toggle("本体のモードにWindows字幕の言語を自動で合わせる（次回Startから）", settings.AutoSwitchWindowsCaptionLanguage, v => settings.AutoSwitchWindowsCaptionLanguage = v);
             content.Children.Add(new TextBlock { Text = "英日翻訳では英語（米国）、日本語文字起こしでは日本語（日本）へWindows側の言語を切り替えます。初期値はON。Windowsの画面操作を自動化するため、言語選択画面が一時的に表示されます。言語ファイルの初回準備はWindows側で完了してください。Windows更新などで切り替えに失敗した場合は警告を表示します。画面を開かずに認識する場合はWhisper＋GPU/AMD NPUを選びます。", TextWrapping = TextWrapping.Wrap });
             content.Children.Add(new TextBlock { Text = "自動復旧は既定でON、待ち時間は3分です。無音だけでは再起動しません。Windows字幕と連携用プロセスを再起動し、ウィンドウを再表示します。再試行は60秒以上空け、10分で3回まで。PCの音量で判定するため、音楽などでも作動する場合はOFFにしてください。録音と保存済みの文章は保持します。", TextWrapping = TextWrapping.Wrap });
-            content.Children.Add(new TextBlock { Text = "Windows連携の入力はPC内音声、PC内音声＋マイクの2種類です。Startと入力切替時に、Windows側の「マイクオーディオを含める」を自動でON/OFFします。PC音声とマイクが重なるとPC音声が優先されます。マイク単独・指定アプリ・指定機器はWhisperを明示的に選択したときに使えます。Windows連携からWhisperへ自動では切り替えません。認識デバイスはWindows側に従います。Windows更新などでマイクの状態を確認できない場合は、診断を表示して停止します。", TextWrapping = TextWrapping.Wrap });
+            content.Children.Add(new TextBlock { Text = "Windows連携の入力はPC内音声、PC内音声＋マイクの2種類です。Startと入力切替時に、Windows側の「オーディオ ソース」（旧版は「設定」）でマイクのオン・オフを切り替えます。Live AssistではPCとマイクをまとめてWindows字幕で認識し、両方の質問に反応します。マイク単独・指定アプリ・指定機器はWhisperを明示的に選択したときに使えます。Windows連携からWhisperへ自動では切り替えません。認識デバイスはWindows側に従います。Windows更新などでマイクの状態を確認できない場合は、診断を表示して停止します。", TextWrapping = TextWrapping.Wrap });
             content.Children.Add(new TextBlock { Text = "音声認識に使うデバイス（Whisper／次回Startから）" });
             var device = new DownwardSelector { OwnerWindow = window, HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = new[] { "GPU自動（使えない場合はCPU）", "NVIDIA GPU（CUDA）", "AMD XDNA 2 NPU", "CPU" }, SelectedIndex = settings.CpuOnly || settings.InferenceDevice == "cpu" ? 3 : settings.InferenceDevice == "npu" ? 2 : settings.InferenceDevice == "cuda" ? 1 : 0 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(device, "音声認識デバイス");
@@ -1218,7 +1279,7 @@ public sealed partial class MainWindow : Window
             var format = new DownwardSelector { OwnerWindow = window, HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = new[] { "WAV（無圧縮）", "MP3", "M4A（AAC）" }, SelectedIndex = settings.RecordingFormat == "mp3" ? 1 : settings.RecordingFormat == "m4a" ? 2 : 0 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(format, "録音ファイル形式");
             format.SelectionChanged += (_, _) => { settings.RecordingFormat = format.SelectedIndex == 1 ? "mp3" : format.SelectedIndex == 2 ? "m4a" : "wav"; settings.Save(); }; content.Children.Add(format);
-            content.Children.Add(new TextBlock { Text = "録音・録画を始めるときに表示中のテキストがある場合" });
+            content.Children.Add(new TextBlock { Text = "録音・録画開始時のテキスト（保存済みの録音・録画を表示中は毎回確認）" });
             var existingText = new DownwardSelector { OwnerWindow = window, HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = new[] { "毎回確認する", "引き継いで、続きに記録する", "クリアする（保存するか確認）" }, SelectedIndex = settings.ExistingTextOnRecording == "keep" ? 1 : settings.ExistingTextOnRecording == "clear" ? 2 : 0 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(existingText, "録音・録画開始時の表示中のテキスト");
             existingText.SelectionChanged += (_, _) => { settings.ExistingTextOnRecording = existingText.SelectedIndex == 1 ? "keep" : existingText.SelectedIndex == 2 ? "clear" : "ask"; settings.Save(); };
@@ -1277,10 +1338,17 @@ public sealed partial class MainWindow : Window
                 finally { checkUpdates.IsEnabled = true; }
             };
             content.Children.Add(checkUpdates); content.Children.Add(settingsUpdateNotice);
+            Section("Live Assist", "回答の生成方法、小窓の表示、資料と接続先を設定します。");
+            var assistSlot = new StackPanel { MaxWidth = 740 };
+            content.Children.Add(assistSlot);
+            var assistButton = AssistButton("Live Assist を開く");
+            assistButton.Click += (_, e) => { window.Close(); AssistClick(this, e); };
+            content.Children.Insert(1, assistButton);
             Section("診断", "問題が起きたときの処理時間や実行デバイスを表示します。");
             Toggle("診断情報を表示", settings.Diagnostics, v => settings.Diagnostics = v);
             content.Children.Add(new TextBlock { Text = "設定は自動で記憶します。保存・録音は操作したときだけ行います。", TextWrapping = TextWrapping.Wrap });
             settingsNavigation = new SettingsNavigation(sections, Root.RequestedTheme, CaptionWindow.SurfaceBrush(mainView));
+            BindAssistSettings(window, settingsNavigation, assistSlot);
             window.Content = settingsNavigation.Root;
             window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Locaptio.ico"));
             var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
@@ -1380,7 +1448,27 @@ public sealed partial class MainWindow : Window
         bool passed = false;
         try
         {
-            settings.SpeechEngine = "windows-live"; settings.AudioInputKind = "system"; settings.CaptionMode = "japanese"; ApplySettings();
+            bool split = Environment.GetCommandLineArgs().Contains("--with-assist") && Environment.GetCommandLineArgs().Contains("--verify-windows-start");
+            settings.SpeechEngine = "windows-live"; settings.AudioInputKind = split ? "mixed" : "system"; settings.CaptionMode = "japanese"; ApplySettings();
+            if (split) AssistClick(this, new RoutedEventArgs());
+            if (Environment.GetCommandLineArgs().Contains("--verify-windows-start"))
+            {
+                var peer = new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(StartButton);
+                ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer.GetPattern(
+                    Microsoft.UI.Xaml.Automation.Peers.PatternInterface.Invoke)).Invoke();
+                await Task.Delay(350);
+                bool Connected() => split
+                    ? assistInput == AssistInput.Mixed && windowsBridgeConnected && pipeline == null && windowsSession?.BridgeProcessId != null && OwnPane.Visibility == Visibility.Collapsed
+                    : windowsBridgeConnected && windowsSession?.BridgeProcessId != null;
+                for (int i = 0; i < 600 && !Connected() && captionStop != null; i++) await Task.Delay(100);
+                await Task.Delay(800);
+                if (!Connected() || captionStop == null || !StopButton.IsEnabled)
+                    throw new Exception(StatusText.Text);
+                await StopAsync();
+                passed = StartButton.IsEnabled;
+                File.WriteAllText(Path.Combine(root, "artifacts", "windows-live-verification.txt"), $"PASS={passed}; mixed={split}; Start button, Windows audio source setup, connected, stop and ready");
+                return;
+            }
             CaptionClick(this, new RoutedEventArgs()); ((OverlappedPresenter)AppWindow.Presenter).Restore();
             await StartAsync();
             for (int i = 0; i < 100 && !StatusText.Text.Contains("接続済み") && captionStop is not null; i++) await Task.Delay(100);

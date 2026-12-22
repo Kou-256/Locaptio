@@ -1,5 +1,34 @@
 <Window x:Class="Locaptio.WinUI.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="using:Locaptio.WinUI" Title="Locaptio">
  <Grid x:Name="Root" AllowDrop="True" DragOver="AudioDragOver" Drop="AudioDrop" RequestedTheme="Dark" Background="#363636" Padding="12" RowSpacing="6">
+  <Grid.Resources>
+   <ControlTemplate x:Key="AssistCheckTemplate" TargetType="CheckBox">
+    <Grid Background="Transparent" ColumnSpacing="8" MinHeight="32">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+     <Grid Width="20" Height="20">
+      <Border BorderBrush="{ThemeResource ControlStrongStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4"/>
+      <Border Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="4"
+              Visibility="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}">
+       <Path Data="M 1,6 L 5,10 L 12,2" Stroke="{ThemeResource TextOnAccentFillColorPrimaryBrush}" StrokeThickness="1.4"
+             StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+             HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+     </Grid>
+     <ContentPresenter Grid.Column="1" Content="{TemplateBinding Content}" VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}"/>
+    </Grid>
+   </ControlTemplate>
+   <DataTemplate x:Key="AssistEngineItem">
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Spacing="7">
+     <local:AssistIcon Kind="engine"/>
+     <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+    </StackPanel>
+   </DataTemplate>
+   <DataTemplate x:Key="AssistPresetItem">
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Spacing="7">
+     <local:AssistIcon Kind="preset"/>
+     <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+    </StackPanel>
+   </DataTemplate>
+  </Grid.Resources>
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <MenuBar x:Name="HeaderMenu" RequestedTheme="Light" Background="#F5F7FA" Margin="-12,-12,-12,0" Padding="6,0" MinHeight="32" AutomationProperties.Name="メニューバー">
    <MenuBar.Resources><Style TargetType="MenuBarItem"><Setter Property="FontSize" Value="14"/><Setter Property="Padding" Value="10,4"/><Setter Property="MinHeight" Value="30"/></Style></MenuBar.Resources>
@@ -29,16 +58,18 @@
    <MenuBarItem Title="聞き取り(T)">
     <MenuFlyoutItem Text="開始" Click="StartClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
     <MenuFlyoutItem Text="停止" Click="StopClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE71A;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
+    <ToggleMenuFlyoutItem x:Name="WindowsEngineMenu" Text="Windows ライブキャプション連携（オフで Whisper）" Click="WindowsEngineClick"/>
     <ToggleMenuFlyoutItem x:Name="SpeakerMenuItem" Text="話者ごとに色分け（文字起こし中も切り替え可）" Click="SpeakerMenuClick"/>
     <MenuFlyoutItem x:Name="ClearMenuItem" Text="表示中の文章をクリア" Click="ClearClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
    </MenuBarItem>
    <MenuBarItem Title="録音・AI(R)">
-    <MenuFlyoutItem Text="録音一覧・再生…" Click="OpenRecordingClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
+    <MenuFlyoutItem Text="録音・録画一覧・再生…" Click="OpenRecordingClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
     <MenuFlyoutItem x:Name="RetranscribeMenuItem" Text="別のモデルで再文字起こし…" Click="RetranscribeClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72C;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
     <MenuFlyoutItem x:Name="SyncMenuItem" Text="音声と文章の同期を改善（単語時刻を付ける）…" Click="ImproveTimingClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE916;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
     <MenuFlyoutItem x:Name="VersionsMenuItem" Text="文字起こしの版を比較・切り替え…" Click="VersionsClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE81C;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
     <MenuFlyoutSeparator/>
     <MenuFlyoutItem x:Name="BurnSubtitlesMenuItem" Text="字幕付き動画を書き出す…" Click="BurnSubtitlesClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE714;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
+    <MenuFlyoutItem Text="Live Assist…" Click="AssistClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F2;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
     <ToggleMenuFlyoutItem x:Name="LiveSummaryMenuItem" Text="ライブ要約（録音・文字起こし中に自動で要約）" Click="LiveSummaryClick"><ToggleMenuFlyoutItem.Icon><ImageIcon Source="ms-appx:///Assets/Icons/live-summary.svg"/></ToggleMenuFlyoutItem.Icon></ToggleMenuFlyoutItem>
     <MenuFlyoutItem x:Name="SummaryMenuItem" Text="AIで要約（要点・決定事項・TODO）" Click="SummaryClick"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8FD;"/></MenuFlyoutItem.Icon></MenuFlyoutItem>
    </MenuBarItem>
@@ -70,10 +101,11 @@
    </local:ToolbarPanel.Resources>
    <Button x:Name="StartButton" Style="{StaticResource PrimaryToolbarButton}" Click="StartClick" AutomationProperties.Name="開始" ToolTipService.ToolTip="選んだ音声の文字起こしを開始します。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE768;"/><TextBlock Text="開始"/></StackPanel></Button>
    <Button x:Name="StopButton" Click="StopClick" IsEnabled="False" AutomationProperties.Name="停止" ToolTipService.ToolTip="文字起こしと録音を停止します。表示中の文章は残ります。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE71A;"/><TextBlock Text="停止"/></StackPanel></Button>
+   <ToggleButton x:Name="AssistToggle" Click="AssistToggleClick" AutomationProperties.Name="Live Assist" ToolTipService.ToolTip="本体で会話支援を開始・終了します。音声入力や録音はそのまま続きます。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE8F2;"/><TextBlock Text="Live Assist"/></StackPanel></ToggleButton>
    <Button x:Name="ClearButton" Click="ClearClick" IsEnabled="False" AutomationProperties.Name="クリア" ToolTipService.ToolTip="表示中の文章を消します。消す前に保存するか確認します。見返し中の録音・録画も閉じます。保存済みの録音やファイルは削除しません。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE74D;"/><TextBlock Text="クリア"/></StackPanel></Button>
    <Button x:Name="HomeButton" Click="HomeClick" IsEnabled="False" AutomationProperties.Name="ホーム" ToolTipService.ToolTip="最初の画面に戻ります。見返し中の録音・録画と文章を閉じます（ファイルは削除しません）。保存していない文章は、閉じる前に保存するか確認します。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE80F;"/><TextBlock Text="ホーム"/></StackPanel></Button>
    <Button x:Name="CaptionButton" Click="CaptionClick" AutomationProperties.Name="字幕ウィンドウ" ToolTipService.ToolTip="キャプションだけのウィンドウを開閉します。移動は字幕の背景をドラッグしてください。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE7F0;"/><TextBlock x:Name="CaptionButtonText" Text="字幕"/></StackPanel></Button>
-   <ToggleButton x:Name="RecordToggle" Checked="RecordChanged" Unchecked="RecordChanged" AutomationProperties.Name="新規録音" ToolTipService.ToolTip="新しい録音を専用フォルダーに保存します。もう一度押すと録音・文字起こしを停止します。保存済みデータは録音一覧から開いてください。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE7C8;" Foreground="#FF7A7A"/><TextBlock x:Name="RecordToggleText" Text="新規録音"/></StackPanel></ToggleButton>
+   <ToggleButton x:Name="RecordToggle" Checked="RecordChanged" Unchecked="RecordChanged" AutomationProperties.Name="新規録音" ToolTipService.ToolTip="新しい録音を専用フォルダーに保存します。もう一度押すと録音・文字起こしを停止します。保存済みデータは録音・録画一覧から開いてください。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE7C8;" Foreground="#FF7A7A"/><TextBlock x:Name="RecordToggleText" Text="新規録音"/></StackPanel></ToggleButton>
    <ToggleButton x:Name="VideoToggle" Click="VideoToggleClick" AutomationProperties.Name="新規録画" ToolTipService.ToolTip="画面全体または選んだウィンドウを、音声と一緒にMP4で録画します。録画しながら文字起こしもでき、あとから字幕付き動画を書き出せます。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE714;" Foreground="#FF7A7A"/><TextBlock x:Name="VideoToggleText" Text="新規録画"/></StackPanel></ToggleButton>
    <SplitButton x:Name="BookmarkButton" Click="BookmarkClick" MinHeight="32" Padding="10,4" FontSize="14" AutomationProperties.Name="ブックマークを付ける" ToolTipService.ToolTip="いまの時刻・発話に印を付けます（Ctrl+B）。▼で「後で確認」などの種類を選べます。録音中は聞き直し位置として保存します。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon x:Name="BookmarkButtonIcon" Glyph="&#xE735;" Foreground="#F5B942"/><TextBlock x:Name="BookmarkButtonText" Text="重要"/></StackPanel></SplitButton>
    <Button x:Name="SaveButton" Click="SaveClick" IsEnabled="False" AutomationProperties.Name="テキスト保存" ToolTipService.ToolTip="表示中の文字起こしをテキストファイルに保存します。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE74E;"/><TextBlock Text="テキスト保存"/></StackPanel></Button>
@@ -90,7 +122,7 @@
      </MenuFlyout>
     </DropDownButton.Flyout>
    </DropDownButton>
-   <Button x:Name="LibraryButton" Click="OpenRecordingClick" AutomationProperties.Name="録音一覧・再生" ToolTipService.ToolTip="保存済みの音声とテキストを開きます。新しい録音は開始しません。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE8B7;"/><TextBlock Text="録音一覧"/></StackPanel></Button>
+   <Button x:Name="LibraryButton" Click="OpenRecordingClick" AutomationProperties.Name="録音・録画一覧・再生" ToolTipService.ToolTip="保存済みの音声・動画と文字起こしを開きます。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE8B7;"/><TextBlock Text="録音・録画一覧"/></StackPanel></Button>
    <Button x:Name="ImportButton" Click="ImportAudioClick" AutomationProperties.Name="音声ファイル読込" ToolTipService.ToolTip="MP3・M4A・WAVの音声やMP4・MOVなどの動画をローカルで文字起こし。ドラッグ＆ドロップにも対応。原本は変更しません。"><StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE8E5;"/><TextBlock Text="ファイル読込"/></StackPanel></Button>
    <local:FeatureSwitch x:Name="AiCorrectionToggle" Label="AI補正" MinWidth="0" Click="AiCorrectionChanged" AutomationProperties.Name="文字起こしをAIで補正" ToolTipService.ToolTip="文字起こしをローカルAIで補正します。Windows連携は即時反映、Whisperは次回の開始から。LLM環境・既定モデルがない場合は初回のみ自動取得します（ネット接続・数GBの空き容量が必要）。"/>
    <local:FeatureSwitch x:Name="LiveSummaryToggle" Label="ライブ要約" MinWidth="0" Click="LiveSummaryToggleClick" AutomationProperties.Name="ライブ要約" ToolTipService.ToolTip="録音・文字起こし中に、数分ごとの発話をローカルAIが要約して右の欄に追加します。長くなると古いまとまりは「ここまでの流れ」にまとめ直します。録音中でもON/OFFできます。"/>
@@ -105,7 +137,7 @@
   <Button x:Name="ToolbarCollapseButton" Grid.Column="1" VerticalAlignment="Top" MinHeight="32" Padding="8,4" CornerRadius="4" Click="ToolbarCollapseClick" AutomationProperties.Name="メニューを折りたたむ" ToolTipService.ToolTip="言語・音声の選択とボタンの列を折りたたみます（Ctrl+Shift+M）"><FontIcon x:Name="ToolbarCollapseGlyph" Glyph="&#xE70E;" FontSize="14"/></Button>
   </Grid>
   <StackPanel Grid.Row="2" Spacing="4">
-  <TextBlock x:Name="SessionTitle" Text="文字起こし（録音なし）／音声も残すときは「新規録音」、保存済みデータは「録音一覧」から" FontSize="11" TextWrapping="Wrap"/>
+  <TextBlock x:Name="SessionTitle" Text="文字起こし（録音なし）／音声も残すときは「新規録音」、保存済みデータは「録音・録画一覧」から" FontSize="11" TextWrapping="Wrap"/>
   <Grid x:Name="RecordingIndicator" Visibility="Collapsed" ColumnSpacing="8">
    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <Border x:Name="LivePreviewFrame" Visibility="Collapsed" Width="160" Height="90" CornerRadius="4" Background="Black" BorderBrush="#FF8F8F" BorderThickness="1" ToolTipService.ToolTip="録画中の映像（プレビュー）">
@@ -158,14 +190,30 @@
    </ListView>
   </StackPanel>
   </StackPanel>
-  <Grid x:Name="Header" Grid.Row="3" ColumnSpacing="20" Padding="10,0,26,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions><TextBlock x:Name="EnglishHeader" Text="English" Foreground="#C8C8C8"/><TextBlock x:Name="JapaneseHeader" Grid.Column="1" Text="日本語" Foreground="#C8C8C8"/></Grid>
-  <ListView x:Name="CaptionList" Grid.Row="4" SelectionMode="None" IsItemClickEnabled="False" Padding="0" ContainerContentChanging="CaptionContainerChanging" Loaded="CaptionListLoaded" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+  <Grid x:Name="AssistWorkspace" Grid.Row="4">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="0"/><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+   <Border x:Name="AssistPane" Visibility="Collapsed" BorderBrush="#858585" BorderThickness="1" CornerRadius="8" Padding="12,10,6,10" AutomationProperties.Name="Live Assist"/>
+   <Thumb x:Name="AnswerGrip" Grid.Column="1" Width="14" Visibility="Collapsed" DragDelta="AssistResizeDrag" DragCompleted="AssistResizeEnd" DoubleTapped="AssistResetSize" AutomationProperties.Name="回答欄の幅" ToolTipService.ToolTip="左右にドラッグで回答欄の幅を変更・ダブルクリックで初期幅">
+    <Thumb.Template><ControlTemplate TargetType="Thumb">
+     <Grid Background="Transparent"><Border Background="{ThemeResource TextFillColorSecondaryBrush}" Width="4" Height="52" CornerRadius="2" Opacity=".65"/></Grid>
+    </ControlTemplate></Thumb.Template>
+   </Thumb>
+   <Grid Grid.Column="2" x:Name="AssistLogs">
+    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="0"/></Grid.RowDefinitions>
+    <Grid x:Name="PlaybackPane" BorderBrush="#858585" CornerRadius="8" RowSpacing="6">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <TextBlock x:Name="PlaybackTitle" Visibility="Collapsed" Margin="12,0,4,0" FontWeight="SemiBold" Text="相手の文字起こし"/>
+  <Grid x:Name="Header" Grid.Column="1" ColumnSpacing="20" Padding="10,0,26,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions><TextBlock x:Name="EnglishHeader" Text="English" Foreground="#C8C8C8"/><TextBlock x:Name="JapaneseHeader" Grid.Column="1" Text="日本語" Foreground="#C8C8C8"/></Grid>
+    </Grid>
+  <ListView x:Name="CaptionList" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="False" Padding="0" ContainerContentChanging="CaptionContainerChanging" Loaded="CaptionListLoaded" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
    <ListView.ItemsPanel><ItemsPanelTemplate><ItemsStackPanel ItemsUpdatingScrollMode="KeepItemsInView"/></ItemsPanelTemplate></ListView.ItemsPanel>
    <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="0"/><Setter Property="Margin" Value="0"/><Setter Property="MinHeight" Value="0"/><Setter Property="IsTabStop" Value="False"/></Style></ListView.ItemContainerStyle>
    <!-- Children 0 and 1 are the text columns used by selection and playback. Child 2 is the bookmark bar, child 3 the edited mark. -->
    <ListView.ItemTemplate><DataTemplate><Grid ColumnSpacing="20" Padding="10,0,26,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions><TextBlock Text="{Binding English}" TextWrapping="Wrap" IsTextSelectionEnabled="False" SelectionChanged="CaptionSelectionChanged" Unloaded="CaptionTextUnloaded"/><TextBlock Grid.Column="1" Text="{Binding Japanese}" TextWrapping="Wrap" IsTextSelectionEnabled="False" SelectionChanged="CaptionSelectionChanged" Unloaded="CaptionTextUnloaded"/><Border Grid.ColumnSpan="2" HorizontalAlignment="Left" Width="5" Margin="-10,3,0,3" CornerRadius="2" Background="#F5B942" Visibility="Collapsed"/><FontIcon Grid.ColumnSpan="2" Glyph="&#xE70F;" FontSize="11" Foreground="#9AA0A6" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,5,-20,0" Visibility="Collapsed"/><FontIcon Grid.ColumnSpan="2" Glyph="&#xE7BA;" FontSize="12" Foreground="#F59E0B" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,22,-21,0" Visibility="Collapsed"/><Border Grid.ColumnSpan="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,-25,0" Padding="3,0,3,1" CornerRadius="3" Background="#7C5CFF" Visibility="Collapsed"><TextBlock Text="AI" FontSize="9" FontWeight="SemiBold" Foreground="White"/></Border></Grid></DataTemplate></ListView.ItemTemplate>
   </ListView>
-  <StackPanel x:Name="EmptyState" Grid.Row="4" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" MaxWidth="620" IsHitTestVisible="False">
+  <StackPanel x:Name="EmptyState" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" MaxWidth="620" IsHitTestVisible="False">
    <FontIcon Glyph="&#xE720;" FontSize="34" Foreground="#9AA0A6"/>
    <TextBlock Text="「開始」を押すと、PCで流れている音声を文字にします" FontSize="17" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap"/>
    <Grid ColumnSpacing="14" RowSpacing="6" HorizontalAlignment="Center">
@@ -177,9 +225,34 @@
     <FontIcon Grid.Row="3" Glyph="&#xE8E5;" FontSize="15" Foreground="#9AA0A6"/><TextBlock Grid.Row="3" Grid.Column="1" FontSize="13" TextWrapping="Wrap" Text="手元の音声（MP3・M4A・WAV）や動画（MP4・MOVなど）は、この画面にドロップすると文字起こしできます。"/>
    </Grid>
   </StackPanel>
-  <Button x:Name="ResumeHistoryButton" Grid.Row="4" Content="最新へ" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,12" Click="ResumeHistoryClick" ToolTipService.ToolTip="最新の字幕へ移動し、自動スクロールを再開します。"/>
+  <Button x:Name="ResumeHistoryButton" Grid.Row="1" Content="最新へ" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,12" Click="ResumeHistoryClick" ToolTipService.ToolTip="最新の字幕へ移動し、自動スクロールを再開します。"/>
+    </Grid>
+    <Thumb x:Name="LogGrip" Grid.Row="1" Height="14" Visibility="Collapsed" DragDelta="AssistResizeDrag" DragCompleted="AssistResizeEnd" DoubleTapped="AssistResetSize" AutomationProperties.Name="文字起こしと発話ログの高さ" ToolTipService.ToolTip="上下にドラッグで高さを変更・ダブルクリックで初期位置">
+     <Thumb.Template><ControlTemplate TargetType="Thumb">
+      <Grid Background="Transparent"><Border Background="{ThemeResource TextFillColorSecondaryBrush}" Width="52" Height="4" CornerRadius="2" Opacity=".65"/></Grid>
+     </ControlTemplate></Thumb.Template>
+    </Thumb>
+  <Border x:Name="OwnPane" Grid.Row="2" Visibility="Collapsed" CornerRadius="8" Padding="12,8" BorderBrush="#858585" BorderThickness="1">
+   <Grid RowSpacing="5">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+    <Grid ColumnSpacing="12">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Button Grid.Column="2" x:Name="SaveOwn" Content="保存" IsEnabled="False" Padding="8,2" ToolTipService.ToolTip="自分の発話ログをテキスト保存"/>
+     <TextBlock Text="あなたの発話ログ" FontWeight="SemiBold" VerticalAlignment="Center"/>
+     <TextBlock x:Name="OwnStatus" Grid.Column="1" FontSize="12" Opacity=".8" TextWrapping="Wrap" VerticalAlignment="Center"/>
+    </Grid>
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+     <StackPanel>
+      <TextBlock x:Name="OwnText" IsTextSelectionEnabled="True" TextWrapping="Wrap" FontSize="16" Padding="0,0,14,0"/>
+     </StackPanel>
+    </ScrollViewer>
+   </Grid>
+  </Border>
+   </Grid>
+  </Grid>
   <Thumb x:Name="SummaryResizeGrip" Grid.Row="4" Visibility="Collapsed" HorizontalAlignment="Right" Width="8" Margin="0,24,344,24" DragDelta="SummaryResizeDrag" DragCompleted="SummaryResizeCompleted" Opacity=".55" ToolTipService.ToolTip="ドラッグで要約欄の幅を変更" AutomationProperties.Name="要約欄の幅を変更"/>
-  <Border x:Name="SummaryPane" Grid.Row="4" Visibility="Collapsed" HorizontalAlignment="Right" Width="340" Background="#2B2B2B" BorderBrush="#858585" BorderThickness="1" CornerRadius="8" Padding="12,10,8,10" AutomationProperties.Name="AI要約">
+  <Grid Grid.Row="4" HorizontalAlignment="Right" x:Name="SupportArea">
+  <Border x:Name="SummaryPane" Visibility="Collapsed" HorizontalAlignment="Right" Width="340" Background="#2B2B2B" BorderBrush="#858585" BorderThickness="1" CornerRadius="8" Padding="12,10,8,10" AutomationProperties.Name="AI要約">
    <Grid RowSpacing="8">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -198,6 +271,7 @@
     </local:ToolbarPanel>
    </Grid>
   </Border>
+  </Grid>
   <StackPanel Grid.Row="5" Spacing="3">
    <TextBlock x:Name="WindowsOperationText" Text="ライブキャプション操作中" Visibility="Collapsed" FontSize="12" AutomationProperties.LiveSetting="Polite"/>
    <InfoBar x:Name="CrashNotice" Severity="Warning" IsOpen="False" IsClosable="True" Title="前回、Locaptio が予期せず終了しました" Message="原因の調査に使う情報（クラッシュレポート）を保存しました。内容はPC内にだけあり、自動で送信はしません。"><InfoBar.ActionButton><Button Content="レポートを表示…" Click="CrashReportClick"/></InfoBar.ActionButton></InfoBar>
@@ -207,7 +281,7 @@
    <InfoBar x:Name="WindowsCaptionWarning" Severity="Warning" IsOpen="False" IsClosable="False" Title="Windowsライブキャプションとの接続が切れました"/>
    <InfoBar x:Name="OutputRoutingWarning" Severity="Warning" IsOpen="False" IsClosable="True" Closed="OutputRoutingClosed"><InfoBar.ActionButton><Button x:Name="UseOutputButton" Style="{StaticResource AccentButtonStyle}" Click="UseOutputClick"/></InfoBar.ActionButton><HyperlinkButton Content="サウンドの設定を開く" Click="OpenSoundSettingsClick" Padding="0,0,0,8"/></InfoBar>
    <InfoBar x:Name="WindowsLanguageWarning" Severity="Warning" IsOpen="False" IsClosable="True" Title="Windows字幕の言語を確認してください"/>
-   <InfoBar x:Name="WindowsMicrophoneNotice" Severity="Informational" IsOpen="False" IsClosable="True" Title="Windows字幕でマイクを使うには" Message="Windowsライブキャプションの設定 → 基本設定 → マイク音声を含めるをONにしてください。Windowsの既定の入力を使用し、PC音声と重なるとPC音声が優先されます。マイクのアクセス許可が必要な場合はWindows側で許可してください。"/>
+   <InfoBar x:Name="WindowsMicrophoneNotice" Severity="Informational" IsOpen="False" IsClosable="True" Title="Windows字幕でマイクを使うには" Message="Windows字幕の「オーディオ ソース」で入力を確認してください。Live Assistの分離時はWindows字幕をマイク専用にします。マイクのアクセス許可が必要な場合はWindows側で許可してください。"/>
    <StackPanel x:Name="PreparationPanel" Spacing="3" Visibility="Collapsed" ToolTipService.ToolTip="割合は完了した準備工程の割合です。残り時間やNPUコンパイル内部の進捗を推測した値ではありません。">
     <TextBlock x:Name="PreparationText" FontSize="12" Foreground="#FFFFFF" TextWrapping="Wrap"/>
     <ProgressBar x:Name="PreparationBar" Minimum="0" Maximum="100" Height="5"/>

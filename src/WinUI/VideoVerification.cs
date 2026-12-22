@@ -45,6 +45,8 @@ public sealed partial class MainWindow
         string saved = System.Text.Json.JsonSerializer.Serialize(settings);
         try
         {
+            bool withAssist = Environment.GetCommandLineArgs().Contains("--with-assist");
+            if (withAssist) AssistClick(this, new RoutedEventArgs());
             Title = "Locaptio — 録画の検証";
             settings.BackgroundOpacity = 1; settings.CaptionMode = "japanese"; ApplySettings();
             var size = AppWindow.Size; await Task.Delay(300);
@@ -56,7 +58,9 @@ public sealed partial class MainWindow
             Check(CaptureTargets.List().Any(t => t.IsDisplay) && CaptureTargets.Snapshot(target, 320) is { Width: 320 }, "targets listed and window preview captured");
 
             // The first attempt fails as an unusable hardware encoder would; recording must still start (software encoding).
-            videoAttemptsToFailForVerification = 1;
+            bool early = withAssist && Environment.GetCommandLineArgs().Contains("--early-video-probe");
+            if (early) settings.AutosaveSession = true;
+            videoAttemptsToFailForVerification = early && Environment.GetCommandLineArgs().Contains("--hardware-probe") ? 0 : 1;
             VideoToggleClick(VideoToggle, new RoutedEventArgs());
             var labels = new List<string>();
             for (int i = 0; i < 200 && !(VideoRecording && recordingTranscript?.Started != long.MaxValue && RecordingLabel.Text == "● 録画中"); i++) { if (VideoRecording && labels.LastOrDefault() != RecordingLabel.Text) labels.Add(RecordingLabel.Text); await Task.Delay(100); }
@@ -65,11 +69,22 @@ public sealed partial class MainWindow
             // The recorder needs a moment to start: until it does, the window says it is preparing, not recording.
             Check(labels.FirstOrDefault() == "● 録画の準備中…" && labels.Last() == "● 録画中", "shows 録画の準備中 until the recorder has started: " + string.Join(" → ", labels));
             Check(VideoRecording && recordingTranscript!.Started != long.MaxValue && VideoControls.Visibility == Visibility.Visible && VideoToggle.IsChecked == true && !RecordToggle.IsEnabled, "recording started");
-            Check(StatusText.Text.Contains("ソフトウェアで録画"), "fell back to software encoding after a failed start: " + StatusText.Text);
+            if (!early) Check(StatusText.Text.Contains("ソフトウェアで録画"), "fell back to software encoding after a failed start: " + StatusText.Text);
             Check(new Locaptio.App.Settings().VideoMicrophone, "microphone on by default for video");
             // Synthetic captions while recording, spoken on the video's clock.
             captionStop = new();
-            UpdateCaption(new(1, 1, "画面録画のテストです。最初の発話。", null, true, Stopwatch.GetTimestamp(), 0, 0, "ja"));
+            if (!early || !Environment.GetCommandLineArgs().Contains("--silent-probe"))
+                UpdateCaption(new(1, 1, withAssist ? ProbeQuestion : "画面録画のテストです。最初の発話。", null, true, Stopwatch.GetTimestamp(), 0, 0, "ja"));
+            if (early)
+            {
+                File.WriteAllText(Path.Combine(root, "artifacts", $"video-ready-{Environment.ProcessId}.txt"), recordingPath);
+                for (int i = 0; i < 200; i++)
+                {
+                    SessionTitle.Text = $"復元テスト {i} " + new string('■', i % 40);
+                    await Task.Delay(100);
+                }
+                throw new TimeoutException("Expected external termination");
+            }
             await Task.Delay(1200);
             VideoPauseClick(VideoPauseButton, new RoutedEventArgs()); bool paused = videoPaused && recordingTranscript!.Paused;
             UpdateCaption(new(2, 1, "一時停止中の発話は動画に入りません。", null, true, Stopwatch.GetTimestamp(), 0, 0, "ja"));
@@ -85,6 +100,13 @@ public sealed partial class MainWindow
             // 1.2 s before the pause + 0.5 s after it; Windows caption timing also subtracts its 1 s estimate.
             double expected = 1.7 - (recordingTranscript.Approximate ? 1 : 0);
             Check(snapshot.Phrases.Length == 2 && Math.Abs(snapshot.Phrases[1].Seconds - expected) < .45, "pause excluded from the video clock: " + string.Join(", ", snapshot.Phrases.Select(p => $"{p.Seconds:F2}")));
+            if (withAssist)
+            {
+                await VerifyCaptureQuestionAsync();
+                Check(assistWorker != null && VideoRecording, "Live Assist active while recording");
+                CloseAssist();
+                Check(VideoRecording && VideoToggle.IsChecked == true, "video continues after closing Live Assist");
+            }
             string recorded = recordingPath;
             await StopAllAsync();
             for (int i = 0; i < 100 && (recordingStop is not null || !reviewingRecording); i++) await Task.Delay(100);
@@ -93,6 +115,13 @@ public sealed partial class MainWindow
             Check(File.Exists(recorded) && video.Duration.TotalSeconds is > 2 and < 5 && video.Width > 0 && Directory.GetFiles(Path.GetDirectoryName(recorded)!, "スクリーンショット_*.png").Length == 1
                 && bookmarks.Any(b => b.Label == "スクリーンショット"), "video, screenshot and its bookmark saved");
             Check(reviewingRecording && playbackPath == recorded && RecordingLibrary.List(work).Any(r => r.AudioPath == recorded), "recording opens for review and is in the library");
+
+            // 併用試験では自ウィンドウの録画と保存までに限定する。
+            if (withAssist)
+            {
+                Check(await VerifyCaptureRestartAsync(), "both capture buttons and next text prompt after video");
+                return;
+            }
 
             // Replay with the video on screen and the caption over it.
             Check(EnsurePlayback() && playbackReader is VideoPlaybackClock && VideoPanel.Visibility == Visibility.Visible, "video replay");
